@@ -28,7 +28,7 @@ jobs:
         run: npm --prefix external/your-map-source ci
 
       - name: Build installer and portable EXE
-        run: npm run dist:work
+        run: npm run dist:work -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
