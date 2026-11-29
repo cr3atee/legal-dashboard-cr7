@@ -1,6 +1,10 @@
 .controlled-history-header,
 .controlled-history-row {
-  grid-template-columns: 52px 190px minmax(0, 1fr) 110px 140px 88px !important;
+  grid-template-columns: 52px 190px minmax(0, 1fr) 110px 52px !important;
+}
+
+.controlled-history-row [data-history-date] {
+  display: none !important;
 }
 
 .controlled-history-row [data-history-type] {
@@ -37,7 +41,7 @@
 @media (max-width: 1250px) {
   .controlled-history-header,
   .controlled-history-row {
-    grid-template-columns: 46px 160px minmax(220px, 1fr) 96px 126px 78px !important;
+    grid-template-columns: 46px 160px minmax(220px, 1fr) 96px 52px !important;
   }
 }
 
@@ -53,8 +57,7 @@
   .controlled-history-row [data-history-type],
   .controlled-history-row [data-history-note],
   .controlled-history-row [data-history-time],
-  .controlled-history-row [data-history-date],
-  .controlled-history-row [data-history-pick-today] {
+  .controlled-history-row [data-history-pick-date] {
     grid-column: 2;
   }
 }

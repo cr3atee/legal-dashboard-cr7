@@ -1,9 +1,15 @@
 .controlled-history-header,
 .controlled-history-row,
 .controlled-history-row.controlled-history-row-compact {
-  grid-template-columns: 40px minmax(360px, 1fr) 110px 160px 180px !important;
+  grid-template-columns: 40px minmax(360px, 1fr) 110px 44px !important;
   align-items: center !important;
   gap: 10px !important;
+}
+
+.controlled-history-header.has-history-type,
+.controlled-history-row.has-history-type,
+.controlled-history-row.controlled-history-row-compact.has-history-type {
+  grid-template-columns: 40px 160px minmax(260px, 1fr) 110px 44px !important;
 }
 
 .controlled-history-row,
@@ -13,7 +19,7 @@
 
 .controlled-history-row [data-history-note],
 .controlled-history-row [data-history-time],
-.controlled-history-row [data-history-date] {
+.controlled-history-row [data-history-type] {
   min-height: 36px !important;
   height: 36px !important;
   padding-top: 6px !important;
@@ -28,6 +34,14 @@
   max-width: none !important;
 }
 
+.controlled-history-row.has-history-type [data-history-type] {
+  grid-column: 2 !important;
+}
+
+.controlled-history-row.has-history-type [data-history-note] {
+  grid-column: 3 !important;
+}
+
 .controlled-history-row [data-history-time] {
   grid-column: 3 !important;
   width: 110px !important;
@@ -36,19 +50,23 @@
   text-align: center !important;
 }
 
-.controlled-history-row [data-history-date] {
+.controlled-history-row.has-history-type [data-history-time] {
   grid-column: 4 !important;
-  width: 160px !important;
-  min-width: 160px !important;
-  max-width: 160px !important;
-  text-align: center !important;
 }
 
-.controlled-history-row [data-history-pick-today] {
+.controlled-history-row [data-history-pick-date] {
+  grid-column: 4 !important;
+  width: 44px !important;
+  min-width: 44px !important;
+  max-width: 44px !important;
+}
+
+.controlled-history-row.has-history-type [data-history-pick-date] {
   grid-column: 5 !important;
-  width: 180px !important;
-  min-width: 180px !important;
-  max-width: 180px !important;
+}
+
+.controlled-history-row [data-history-date] {
+  display: none !important;
 }
 
 .controlled-history-calendar-button {
@@ -68,8 +86,17 @@
   position: absolute;
   right: 8px;
   bottom: 8px;
-  width: 1px;
-  height: 1px;
+  width: 38px;
+  min-width: 38px;
+  max-width: 38px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
   opacity: 0;
   pointer-events: none;
 }
@@ -78,8 +105,14 @@
   .controlled-history-header,
   .controlled-history-row,
   .controlled-history-row.controlled-history-row-compact {
-    grid-template-columns: 36px minmax(260px, 1fr) 96px 140px 150px !important;
+    grid-template-columns: 36px minmax(260px, 1fr) 96px 42px !important;
     gap: 8px !important;
+  }
+
+  .controlled-history-header.has-history-type,
+  .controlled-history-row.has-history-type,
+  .controlled-history-row.controlled-history-row-compact.has-history-type {
+    grid-template-columns: 36px 142px minmax(180px, 1fr) 96px 42px !important;
   }
 
   .controlled-history-row [data-history-time] {
@@ -88,16 +121,16 @@
     max-width: 96px !important;
   }
 
-  .controlled-history-row [data-history-date] {
-    width: 140px !important;
-    min-width: 140px !important;
-    max-width: 140px !important;
+  .controlled-history-row [data-history-pick-date] {
+    width: 42px !important;
+    min-width: 42px !important;
+    max-width: 42px !important;
   }
 
-  .controlled-history-row [data-history-pick-today] {
-    width: 150px !important;
-    min-width: 150px !important;
-    max-width: 150px !important;
+  .controlled-history-native-date {
+    width: 42px;
+    min-width: 42px;
+    max-width: 42px;
   }
 }
 
@@ -108,7 +141,17 @@
 
   .controlled-history-row,
   .controlled-history-row.controlled-history-row-compact {
-    grid-template-columns: 34px minmax(0, 1fr) 96px !important;
+    grid-template-columns: 34px minmax(0, 1fr) 78px 44px !important;
+  }
+
+  .controlled-history-header.has-history-type,
+  .controlled-history-row.has-history-type,
+  .controlled-history-row.controlled-history-row-compact.has-history-type {
+    grid-template-columns: 34px minmax(0, 1fr) 78px 44px !important;
+  }
+
+  .controlled-history-row.has-history-type [data-history-type] {
+    grid-column: 2 / -1 !important;
   }
 
   .controlled-history-row [data-history-note] {
@@ -120,17 +163,16 @@
     grid-column: 2 !important;
   }
 
-  .controlled-history-row [data-history-date] {
-    grid-column: 3 !important;
-    width: 100% !important;
+  .controlled-history-row [data-history-pick-date] {
+    grid-column: 4 !important;
+    width: 44px !important;
     min-width: 0 !important;
-    max-width: none !important;
+    max-width: 44px !important;
   }
 
-  .controlled-history-row [data-history-pick-today] {
-    grid-column: 2 / -1 !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: none !important;
+  .controlled-history-native-date {
+    width: 44px;
+    min-width: 44px;
+    max-width: 44px;
   }
 }

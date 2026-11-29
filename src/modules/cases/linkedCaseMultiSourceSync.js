@@ -93,7 +93,7 @@ async function syncDerivedRowsFromGeneral(general = {}) {
   const generalCaseId = Number(general.id || 0);
   if (!generalCaseId) return;
 
-  const controlledRows = await dbApi.getControlledCases().catch(() => []);
+  const controlledRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
   const controlled = controlledRows.find(row => Number(row.general_case_id || 0) === generalCaseId) || null;
   const shared = sharedCaseData(general, controlled);
 
@@ -102,7 +102,7 @@ async function syncDerivedRowsFromGeneral(general = {}) {
 }
 
 async function syncScheduleRows(generalCaseId, shared, controlled) {
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   const linked = rows.filter(row =>
     Number(row.general_case_id || 0) === Number(generalCaseId)
     && Number(row.is_date_row || 0) !== 1
@@ -128,7 +128,7 @@ async function syncScheduleRows(generalCaseId, shared, controlled) {
 }
 
 async function syncCalendarRows(generalCaseId, shared, controlled) {
-  const rows = await dbApi.getCalendarTasks({ generalCaseId }).catch(() => []);
+  const rows = await dbApi.getCalendarTasks({ generalCaseId, loading: false }).catch(() => []);
   for (const row of rows) {
     const metadata = parseJson(row.metadata_json || row.metadata || '{}');
     if (metadata.source !== 'controlled_history') continue;
@@ -247,7 +247,7 @@ function normalizeHistorySchedulePayload(data = {}, context = {}) {
 
 async function getScheduleContext(data = {}) {
   const generalCaseId = Number(data.general_case_id || 0);
-  const controlledRows = await dbApi.getControlledCases().catch(() => []);
+  const controlledRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
   const marker = getHistoryScheduleMarker(data);
   const controlled = marker.meta?.controlledId
     ? controlledRows.find(row => Number(row.id || 0) === Number(marker.meta.controlledId))
@@ -259,12 +259,12 @@ async function getScheduleContext(data = {}) {
 async function getGeneralCase(id) {
   const generalCaseId = Number(id || 0);
   if (!generalCaseId) return null;
-  const rows = await dbApi.getGeneralCases().catch(() => []);
+  const rows = await dbApi.getGeneralCases({ loading: false }).catch(() => []);
   return rows.find(row => Number(row.id || 0) === generalCaseId) || null;
 }
 
 async function getScheduleRow(id) {
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   return rows.find(row => Number(row.id || 0) === Number(id || 0)) || null;
 }
 
@@ -448,9 +448,9 @@ async function repairExistingLinkedRows() {
   if (internalSync) return;
   internalSync = true;
   try {
-    const generalRows = await dbApi.getGeneralCases().catch(() => []);
+    const generalRows = await dbApi.getGeneralCases({ loading: false }).catch(() => []);
     for (const general of generalRows) {
-      const controlledRows = await dbApi.getControlledCases().catch(() => []);
+      const controlledRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
       const controlled = controlledRows.find(row => Number(row.general_case_id || 0) === Number(general.id));
       if (!controlled) continue;
       await syncDerivedRowsFromGeneral(general);

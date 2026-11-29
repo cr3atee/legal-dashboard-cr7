@@ -671,15 +671,14 @@
   border-color: rgba(203, 226, 251, .86);
   border-radius: 18px;
   padding: 16px;
-  background:
-    linear-gradient(155deg, rgba(240, 248, 255, .98), rgba(207, 228, 251, .98)) !important;
+  background: var(--reports-panel-strong, #f8fbff) !important;
   box-shadow: var(--reports-shadow-soft);
   transition: transform .18s ease, background .18s ease, box-shadow .18s ease;
 }
 
 .panel.reports-kpi:hover {
   transform: translateY(-3px);
-  background: linear-gradient(155deg, #fff, #dbeeff) !important;
+  background: var(--reports-panel, #fff) !important;
   box-shadow: 0 15px 28px rgba(0, 8, 25, .18);
 }
 
@@ -1325,8 +1324,15 @@
 .panel.reports-card,
 .panel.reports-kpi {
   border: 1px solid var(--reports-line);
-  background: linear-gradient(180deg, var(--reports-panel-strong), var(--reports-panel)) !important;
   box-shadow: var(--reports-shadow-soft);
+}
+
+.panel.reports-card {
+  background: linear-gradient(180deg, var(--reports-panel-strong), var(--reports-panel)) !important;
+}
+
+.panel.reports-kpi {
+  background: var(--reports-panel-strong, #f8fbff) !important;
 }
 
 .reports-kpi-grid {
@@ -2593,6 +2599,59 @@ button.reports-task-metric-card:focus-visible {
   background: #fff;
 }
 
+.reports-dispute-result-chart {
+  padding: 16px;
+}
+
+.reports-dispute-result-chart-list {
+  display: grid;
+  gap: 10px;
+}
+
+.reports-dispute-result-bar {
+  display: grid;
+  grid-template-columns: minmax(190px, .85fr) minmax(220px, 1.45fr) minmax(86px, auto);
+  gap: 14px;
+  align-items: center;
+  min-height: 46px;
+  border: 1px solid var(--reports-line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, .68);
+}
+
+.reports-dispute-result-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--reports-ink);
+  font-weight: 900;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reports-dispute-result-track {
+  height: 16px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e8f0fb;
+}
+
+.reports-dispute-result-track i {
+  display: block;
+  width: var(--dispute-result-width, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--dispute-result-color, #2457d6), #60a5fa);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--dispute-result-color, #2457d6) 28%, transparent);
+}
+
+.reports-dispute-result-bar b {
+  color: var(--reports-ink);
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+
 .reports-bar-row {
   display: grid;
   grid-template-columns: minmax(130px, .55fr) minmax(0, 1fr) auto;
@@ -2716,6 +2775,14 @@ button.reports-task-metric-card:focus-visible {
   .reports-timeline-scale,
   .reports-timeline-row {
     grid-template-columns: 1fr;
+  }
+
+  .reports-dispute-result-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .reports-dispute-result-track {
+    grid-column: 1 / -1;
   }
 
   .reports-card-head,

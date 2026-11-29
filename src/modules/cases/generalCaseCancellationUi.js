@@ -50,9 +50,36 @@ function ensureButton(form) {
 function syncSubmitState(form, cancelled) {
   const submit = form?.querySelector('button[type="submit"]');
   if (!submit) return;
-  submit.hidden = cancelled;
-  submit.disabled = cancelled;
-  submit.setAttribute('aria-hidden', cancelled ? 'true' : 'false');
+  const readonly = isReadonlyGeneralCaseForm(form);
+  submit.hidden = cancelled || readonly;
+  submit.disabled = cancelled || readonly;
+  submit.setAttribute('aria-hidden', (cancelled || readonly) ? 'true' : 'false');
+}
+
+function isReadonlyGeneralCaseForm(form) {
+  return Array.from(form?.elements || []).some(element => {
+    if (!element.name || element.name === 'id') return false;
+    if (element.matches?.('[data-general-close], [data-general-back], [data-general-case-tab], [data-general-restore]')) return false;
+    return Boolean(element.disabled);
+  });
+}
+
+function resetCancellationUi(form, button = null) {
+  if (!(form instanceof HTMLFormElement)) return;
+  form.dataset.cancelledCase = '0';
+  if (button) {
+    button.hidden = true;
+    button.disabled = false;
+    button.textContent = 'Отменить дело';
+    button.classList.remove('restore');
+    button.classList.add('danger');
+  }
+  const badge = document.querySelector('[data-general-dialog] .case-dialog-active-dot');
+  if (badge) {
+    badge.textContent = '● Активное дело';
+    badge.classList.remove('is-cancelled');
+  }
+  syncSubmitState(form, false);
 }
 
 async function syncCancellationUi() {
@@ -63,7 +90,10 @@ async function syncCancellationUi() {
   const id = Number(form.elements?.id?.value || 0);
   const isAdmin = Number(session.role_level || 0) >= 2;
   button.hidden = !isAdmin || !id;
-  if (!isAdmin || !id) return;
+  if (!isAdmin || !id) {
+    resetCancellationUi(form, button);
+    return;
+  }
 
   try {
     const status = await requestJson(`/api/general-cases/${id}/cancel-status`);
@@ -191,6 +221,7 @@ export function initGeneralCaseCancellationUi() {
     }
 
     if (event.target.closest('[data-general-open], [data-general-new]')) {
+      setTimeout(() => void syncCancellationUi(), 0);
       setTimeout(() => void syncCancellationUi(), 60);
       setTimeout(() => void syncCancellationUi(), 180);
     }

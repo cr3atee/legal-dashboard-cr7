@@ -34,6 +34,33 @@
 @import './case-experience.css';
 @import './global-loader.css';
 
+/* Compact scrollbars aligned with the application palette. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) var(--surface-soft);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--surface-soft);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  background: color-mix(in srgb, var(--blue) 52%, var(--line));
+  border: 2px solid var(--surface-soft);
+  border-radius: 6px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--blue);
+  background: color-mix(in srgb, var(--blue) 78%, var(--line));
+}
+
 .legal-field-suggestions:popover-open {
   inset: auto;
   right: auto;

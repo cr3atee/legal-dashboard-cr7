@@ -22,6 +22,11 @@ async function handleApiRequest(req, res, url, dbPath) {
   if (await handleGeneralCaseCancellation(req, res, url, dbPath)) return true;
   if (await handleLinkedCaseLifecycle(req, res, url, dbPath)) return true;
   if (await handleCalendarUsers(req, res, url, dbPath)) return true;
+  if (url.pathname === '/api/report-metrics' && req.method === 'GET') {
+    const summaryUrl = new URL(url.href);
+    summaryUrl.pathname = '/api/reports/summary';
+    return core.handleApiRequest(req, res, summaryUrl, dbPath);
+  }
   if (await handleReportMetrics(req, res, url, dbPath)) return true;
   if (await handleReportMetricsWrite(req, res, url, dbPath)) return true;
   return core.handleApiRequest(req, res, url, dbPath);

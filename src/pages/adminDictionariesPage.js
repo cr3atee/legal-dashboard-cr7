@@ -13,6 +13,7 @@ const DICTIONARY_CATEGORIES = [
   ['representatives', 'Представители'],
   ['msu_ip', 'Участники совещания'],
   ['invited_ip', 'Приглашенные'],
+  ['meeting_assignment_committee', 'Список комитетов для раздела совещания (поручения)'],
 ];
 
 export function renderAdminDictionariesPage() {
@@ -38,6 +39,10 @@ export function renderAdminDictionariesPage() {
           <label>
             <span data-admin-dictionary-value-label>Значение</span>
             <input name="value" required autocomplete="off">
+          </label>
+          <label data-admin-subject-parent-field hidden>
+            <span>Категория спора</span>
+            <select name="parent_id" data-admin-subject-parent></select>
           </label>
           <label data-admin-meeting-field hidden>
             <span>Должность</span>

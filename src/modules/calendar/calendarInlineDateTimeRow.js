@@ -126,12 +126,12 @@ async function fillOwnerSelect(form) {
 async function loadOwners() {
   const values = [];
   try {
-    const users = await dbApi.getUsers();
+    const users = await dbApi.getUsers({ loading: false });
     if (Array.isArray(users)) values.push(...users.map(item => typeof item === 'string' ? item : item?.full_name).filter(Boolean));
   } catch {}
 
   try {
-    const calendarUsers = await dbApi.getCalendarUsers();
+    const calendarUsers = await dbApi.getCalendarUsers({ loading: false });
     if (Array.isArray(calendarUsers)) values.push(...calendarUsers.map(item => item?.full_name || item?.name).filter(Boolean));
   } catch {}
 

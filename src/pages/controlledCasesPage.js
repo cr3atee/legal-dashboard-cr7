@@ -79,9 +79,23 @@ export function renderControlledCasesPage() {
               <textarea name="defendant" rows="2"></textarea>
             </label>
 
-            <label class="wide">
+            <label>
+              <span>Категория спора</span>
+              <select name="category">
+                <option value="">Не выбрано</option>
+              </select>
+            </label>
+
+            <label class="controlled-subject-field">
               <span>Предмет спора</span>
-              <textarea name="subject" rows="3"></textarea>
+              <select name="subject" data-controlled-subject>
+                <option value="">Не выбрано</option>
+              </select>
+            </label>
+
+            <label>
+              <span>Адрес / уточнение предмета</span>
+              <input name="subject_address" list="controlledSubjectAddressList" autocomplete="off">
             </label>
           </div>
 
@@ -98,7 +112,6 @@ export function renderControlledCasesPage() {
               <span>№</span>
               <span>Примечания</span>
               <span>Время</span>
-              <span>Дата</span>
               <span></span>
             </div>
 
@@ -117,6 +130,7 @@ export function renderControlledCasesPage() {
 
           <datalist id="controlledCourtsList"></datalist>
           <datalist id="controlledRepresentativesList"></datalist>
+          <datalist id="controlledSubjectAddressList"></datalist>
         </form>
 
         <div class="controlled-list-layout">
@@ -124,7 +138,6 @@ export function renderControlledCasesPage() {
             <div class="controlled-list-toolbar">
               <div>
                 <h3 data-controlled-table-title>Перечень контрольных дел</h3>
-                <p data-controlled-list-hint>Двойной клик по строке или карточке открывает дело в карточке заполнения. Календарь показывает карточки дел за выбранный день.</p>
               </div>
 
               <div class="controlled-list-actions">
@@ -144,12 +157,13 @@ export function renderControlledCasesPage() {
                       <th>№ ПК</th>
                       <th>Истец</th>
                       <th>Ответчик</th>
+                      <th>Категория спора</th>
                       <th>Предмет спора</th>
                       <th>История результатов</th>
                     </tr>
                   </thead>
                   <tbody data-controlled-table-body>
-                    <tr><td colspan="5" class="empty-cell">Загрузка...</td></tr>
+                    <tr><td colspan="6" class="empty-cell">Загрузка...</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -192,7 +206,7 @@ export function renderControlledCasesPage() {
 
       <dialog class="controlled-full-dialog" data-controlled-full-dialog>
         <div class="controlled-full-head">
-          <h3 data-controlled-full-title>Общий перечень дел</h3>
+          <h3 data-controlled-full-title>Перечень контрольных дел</h3>
           <div class="cases-actions">
             <button class="btn" data-controlled-export type="button">Экспорт в Word</button>
             <button class="btn" data-controlled-full-close type="button">Закрыть</button>
@@ -205,6 +219,7 @@ export function renderControlledCasesPage() {
                 <th>№ ПК</th>
                 <th>Истец</th>
                 <th>Ответчик</th>
+                <th>Категория спора</th>
                 <th>Предмет спора</th>
                 <th>История результатов</th>
               </tr>

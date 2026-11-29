@@ -93,62 +93,6 @@ export function renderMeetingsPage() {
               <span class="meetings-breadcrumb-current" data-meetings-breadcrumb-current>Параметры совещания</span>
             </nav>
 
-            <div class="meetings-section-picker" data-meetings-section-picker>
-              <button
-                class="btn primary meetings-section-picker-trigger"
-                data-meetings-section-picker-trigger
-                type="button"
-                aria-expanded="false"
-                aria-controls="meetingsSectionMenu"
-              >
-                <span>Выбрать раздел</span>
-                ${iconChevron}
-              </button>
-
-              <div class="meetings-section-menu" id="meetingsSectionMenu" data-meetings-section-menu hidden>
-                <button class="meetings-section-option selected" data-meetings-doc-type="participants" type="button" role="tab" aria-selected="true">
-                  <span class="meetings-section-option-icon">${iconUsers}</span>
-                  <span class="meetings-section-option-copy">
-                    <b>Список участников</b>
-                    <small>Участники, приглашённые и состав совещания</small>
-                  </span>
-                  <i>→</i>
-                </button>
-                <button class="meetings-section-option" data-meetings-doc-type="agenda" type="button" role="tab" aria-selected="false">
-                  <span class="meetings-section-option-icon">${iconList}</span>
-                  <span class="meetings-section-option-copy">
-                    <b>Повестка</b>
-                    <small>Вопросы, докладчики и информирующие</small>
-                  </span>
-                  <i>→</i>
-                </button>
-                <button class="meetings-section-option" data-meetings-doc-type="telegram" type="button" role="tab" aria-selected="false">
-                  <span class="meetings-section-option-icon">${iconPhone}</span>
-                  <span class="meetings-section-option-copy">
-                    <b>Телефонограмма</b>
-                    <small>Номер, отправитель, телефон и адресаты</small>
-                  </span>
-                  <i>→</i>
-                </button>
-                <button class="meetings-section-option" data-meetings-doc-type="protocol" type="button" role="tab" aria-selected="false">
-                  <span class="meetings-section-option-icon">${iconDocument}</span>
-                  <span class="meetings-section-option-copy">
-                    <b>Протокол</b>
-                    <small>Председательствующий, поручения и сроки</small>
-                  </span>
-                  <i>→</i>
-                </button>
-                <button class="meetings-section-option" data-meetings-doc-type="documents" type="button" role="tab" aria-selected="false">
-                  <span class="meetings-section-option-icon">${iconPin}</span>
-                  <span class="meetings-section-option-copy">
-                    <b>Документы</b>
-                    <small>Прикрепление и открытие файлов совещания</small>
-                  </span>
-                  <i>→</i>
-                </button>
-              </div>
-            </div>
-
             <button class="meetings-inline-back" data-meetings-back-home type="button">← Назад</button>
           </div>
 
@@ -184,6 +128,65 @@ export function renderMeetingsPage() {
                 <label><span>Дата</span><input name="date_val" data-meetings-date maxlength="10" placeholder="ДД.ММ.ГГГГ"></label>
                 <label><span>Время</span><input name="time_val" data-meetings-time maxlength="5" placeholder="ЧЧ:ММ"></label>
                 <label><span>Кабинет</span><input name="cabinet_number" value="213"></label>
+              </div>
+
+              <div class="meetings-parameters-actions">
+                <div class="meetings-section-picker" data-meetings-section-picker>
+                  <button
+                    class="btn primary meetings-section-picker-trigger"
+                    data-meetings-section-picker-trigger
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="meetingsSectionMenu"
+                    disabled
+                  >
+                    <span>Выбрать раздел</span>
+                    ${iconChevron}
+                  </button>
+
+                  <div class="meetings-section-menu" id="meetingsSectionMenu" data-meetings-section-menu hidden>
+                    <button class="meetings-section-option selected" data-meetings-doc-type="participants" type="button" role="tab" aria-selected="true">
+                      <span class="meetings-section-option-icon">${iconUsers}</span>
+                      <span class="meetings-section-option-copy">
+                        <b>Список участников</b>
+                        <small>Участники, приглашённые и состав совещания</small>
+                      </span>
+                      <i>→</i>
+                    </button>
+                    <button class="meetings-section-option" data-meetings-doc-type="agenda" type="button" role="tab" aria-selected="false">
+                      <span class="meetings-section-option-icon">${iconList}</span>
+                      <span class="meetings-section-option-copy">
+                        <b>Повестка</b>
+                        <small>Вопросы, докладчики и информирующие</small>
+                      </span>
+                      <i>→</i>
+                    </button>
+                    <button class="meetings-section-option" data-meetings-doc-type="telegram" type="button" role="tab" aria-selected="false">
+                      <span class="meetings-section-option-icon">${iconPhone}</span>
+                      <span class="meetings-section-option-copy">
+                        <b>Телефонограмма</b>
+                        <small>Номер, отправитель, телефон и адресаты</small>
+                      </span>
+                      <i>→</i>
+                    </button>
+                    <button class="meetings-section-option" data-meetings-doc-type="protocol" type="button" role="tab" aria-selected="false">
+                      <span class="meetings-section-option-icon">${iconDocument}</span>
+                      <span class="meetings-section-option-copy">
+                        <b>Протокол</b>
+                        <small>Председательствующий, поручения и сроки</small>
+                      </span>
+                      <i>→</i>
+                    </button>
+                    <button class="meetings-section-option" data-meetings-doc-type="documents" type="button" role="tab" aria-selected="false">
+                      <span class="meetings-section-option-icon">${iconPin}</span>
+                      <span class="meetings-section-option-copy">
+                        <b>Документы</b>
+                        <small>Прикрепление и открытие файлов совещания</small>
+                      </span>
+                      <i>→</i>
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -308,7 +311,7 @@ export function renderMeetingsPage() {
                   <label data-meetings-telegram-field class="telegram-email-field"><span>Электронная почта</span><input name="transfer_email" value="fedorova-en@barnaul-adm.ru"></label>
                   <label data-meetings-telegram-field class="telegram-transfer-field"><span>Передала</span><input name="transfer_fio" value="Иванова Елена Николаевна"></label>
                   <label data-meetings-telegram-field class="telegram-phone-field"><span>Телефон</span><input name="transfer_phone"></label>
-                  <label data-meetings-telegram-field><span>ФИО подписи</span><input name="telegram_sign_fio" value="О.А. Финк"></label>
+                  <label data-meetings-telegram-field><span>ФИО подписывающего</span><input name="telegram_sign_fio" value="О.А. Финк"></label>
                 </div>
               </section>
 
@@ -316,18 +319,20 @@ export function renderMeetingsPage() {
                 <div class="meetings-panel-head">
                   <div>
                     <h4>Документы</h4>
-                    <p>Прикрепите файл совещания или откройте уже сохранённый документ.</p>
+                    <p>Прикрепите документы совещания или откройте папку с файлами.</p>
                   </div>
                 </div>
 
-                <div class="meetings-extra-grid">
-                  <label class="wide meetings-attachment-path"><span>Документы</span><input name="attachment_path" placeholder="Файл не прикреплен"></label>
+                <input name="attachment_path" type="hidden">
+                <div class="meetings-documents-toolbar">
+                  <div class="meetings-documents-folder" data-meetings-documents-folder>Папка будет создана после сохранения совещания</div>
                   <div class="meetings-attachment-actions">
-                    <input data-meetings-file-input type="file" hidden>
+                    <input data-meetings-file-input type="file" multiple hidden>
                     <button class="btn small" data-meetings-attach type="button">${iconPin}<span>Прикрепить</span></button>
-                    <button class="btn small" data-meetings-open-file type="button">${iconFolder}<span>Открыть</span></button>
+                    <button class="btn small" data-meetings-open-folder type="button">${iconFolder}<span>Открыть папку</span></button>
                   </div>
                 </div>
+                <div class="meetings-documents-list" data-meetings-documents-list>Документы не прикреплены</div>
               </section>
 
               <div class="meetings-editor-actions meetings-editor-actions-right">

@@ -27,6 +27,11 @@ function isExternalCaseNumber(value) {
   return String(value || '').trim().toLocaleLowerCase('ru-RU') === EXTERNAL_CASE_LABEL.toLocaleLowerCase('ru-RU');
 }
 
+function hasControlledPk(value) {
+  const pk = normalizePk(value);
+  return Boolean(pk) && pk !== '0' && !isExternalCaseNumber(value);
+}
+
 function pkFromGeneral(row = {}) {
   return row.case_no || row.pk_number || row.case_number || '';
 }
@@ -290,18 +295,29 @@ export function initCasePkLinking() {
       return originals.createControlledCase({ ...data, case_number: data.case_number || '' });
     }
 
+    if (!hasControlledPk(data.case_number)) {
+      const controlled = await originals.createControlledCase({
+        ...data,
+        case_number: '',
+        general_case_id: null
+      });
+      await Promise.all([getGeneralRows(), getControlledRows()]);
+      dispatchCaseReloads();
+      return controlled;
+    }
+
     syncing = true;
     try {
       const general = await originals.createGeneralCase({
         ...controlledToGeneral(data),
-        case_no: EXTERNAL_CASE_LABEL,
+        case_no: displayPk(data.case_number),
         control_flag: 1,
         skip_linked: true
       });
 
       const controlled = await originals.createControlledCase({
         ...data,
-        case_number: '',
+        case_number: displayPk(data.case_number),
         general_case_id: general.id
       });
 
@@ -319,9 +335,20 @@ export function initCasePkLinking() {
     let generalCaseId = Number(current?.general_case_id || data.general_case_id || 0);
 
     if (!generalCaseId) {
+      if (!hasControlledPk(data.case_number)) {
+        const saved = await originals.updateControlledCase(id, {
+          ...data,
+          case_number: '',
+          general_case_id: null
+        });
+        await Promise.all([getGeneralRows(), getControlledRows()]);
+        dispatchCaseReloads();
+        return saved;
+      }
+
       const general = await originals.createGeneralCase({
         ...controlledToGeneral(data),
-        case_no: EXTERNAL_CASE_LABEL,
+        case_no: displayPk(data.case_number),
         control_flag: 1,
         skip_linked: true
       });
@@ -330,7 +357,7 @@ export function initCasePkLinking() {
 
     const generalRows = await getGeneralRows();
     const general = findById(generalRows, generalCaseId);
-    const external = isExternalCaseNumber(general?.case_no) || !String(current?.case_number || '').trim();
+    const external = isExternalCaseNumber(general?.case_no) || !hasControlledPk(current?.case_number);
 
     const saved = await originals.updateControlledCase(id, {
       ...data,

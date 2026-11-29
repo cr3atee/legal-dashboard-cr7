@@ -81,7 +81,7 @@ async function resolveLinkedCase(context = {}) {
   let generalCaseId = Number(context.generalCaseId || context.general_case_id || 0) || 0;
   let controlledCaseId = Number(context.controlledCaseId || context.controlled_case_id || 0) || 0;
 
-  const controlledRows = await dbApi.getControlledCases().catch(() => []);
+  const controlledRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
 
   if (controlledCaseId && !generalCaseId) {
     const controlled = controlledRows.find(row => Number(row.id || 0) === controlledCaseId);
@@ -102,7 +102,7 @@ async function resolveLinkedCase(context = {}) {
 
 async function resolveFromSchedule(scheduleId) {
   if (!scheduleId) return {};
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   const row = rows.find(item => Number(item.id || 0) === Number(scheduleId));
   if (!row || Number(row.is_date_row || 0) === 1) return {};
 
@@ -116,7 +116,7 @@ async function resolveFromSchedule(scheduleId) {
 
 async function resolveFromCalendar(calendarTaskId) {
   if (!calendarTaskId) return {};
-  const rows = await dbApi.getCalendarTasks().catch(() => []);
+  const rows = await dbApi.getCalendarTasks({ loading: false }).catch(() => []);
   const task = rows.find(item => Number(item.id || 0) === Number(calendarTaskId));
   if (!task) return {};
 
@@ -129,7 +129,7 @@ async function resolveFromCalendar(calendarTaskId) {
 }
 
 async function deleteLinkedScheduleRows({ generalCaseId = 0, controlledCaseId = 0 } = {}) {
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   const targets = rows.filter(row => {
     if (Number(row.is_date_row || 0) === 1) return false;
     if (generalCaseId && Number(row.general_case_id || 0) === Number(generalCaseId)) return true;
@@ -145,7 +145,7 @@ async function deleteLinkedScheduleRows({ generalCaseId = 0, controlledCaseId = 
 }
 
 async function deleteLinkedCalendarTasks({ generalCaseId = 0, controlledCaseId = 0 } = {}) {
-  const rows = await dbApi.getCalendarTasks().catch(() => []);
+  const rows = await dbApi.getCalendarTasks({ loading: false }).catch(() => []);
   const targets = rows.filter(task => {
     if (generalCaseId && Number(task.general_case_id || 0) === Number(generalCaseId)) return true;
     const metadata = parseJson(task.metadata_json || task.metadata || '{}');

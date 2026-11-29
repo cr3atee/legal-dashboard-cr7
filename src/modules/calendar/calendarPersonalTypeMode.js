@@ -10,10 +10,13 @@ const TYPE_LABELS = {
   'процессуальный_срок': 'Процессуальный срок',
   'отзыв': 'Подготовка отзыва/жалобы',
   'поручение': 'Контрольное поручение',
+  'поручение_с_совещания': 'Поручение с совещания',
+  'совещание': 'Совещание',
   'рабочая_заметка': 'Рабочая заметка',
   'иное': 'Иное',
   'личное': 'Личное'
 };
+const ASSIGNMENT_TYPES = new Set(['поручение', 'поручение_с_совещания']);
 
 export function initCalendarPersonalTypeMode() {
   if (initialized) return;
@@ -142,7 +145,7 @@ function fixVisibleFields(form) {
   if (typeBlock) typeBlock.hidden = false;
 
   if (!personal) {
-    setFieldVisible(form, 'executor', form.dataset.assignmentMode === '1');
+    setFieldVisible(form, 'executor', form.dataset.assignmentMode === '1' || ASSIGNMENT_TYPES.has(getSelectedType(form)));
     setFieldVisible(form, 'date', true);
     setFieldVisible(form, 'time', true);
     return;

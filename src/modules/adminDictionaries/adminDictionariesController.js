@@ -21,6 +21,10 @@ export function initAdminDictionariesPage() {
     renderLeadershipOptions();
     renderOptions();
   });
+  form.elements.parent_id?.addEventListener('change', () => {
+    form.elements.id.value = '';
+    renderOptions();
+  });
   form.elements.leadership_empty?.addEventListener('change', () => updateLeadershipInput(form));
   document.querySelector('[data-admin-dictionary-reset]')?.addEventListener('click', () => resetForm(form));
   document.querySelector('[data-admin-dictionaries-body]')?.addEventListener('click', event => {
@@ -45,6 +49,8 @@ async function loadOptions() {
   body.innerHTML = '<tr><td colspan="5">Загрузка...</td></tr>';
   try {
     state.options = await dbApi.getAdminOptions();
+    const form = document.querySelector('[data-admin-dictionary-form]');
+    if (form) syncCaseSubjectParentOptions(form);
     renderLeadershipOptions();
     renderOptions();
     setStatus('');
@@ -58,13 +64,15 @@ function renderOptions() {
   const form = document.querySelector('[data-admin-dictionary-form]');
   if (!body) return;
   const category = form?.elements.category?.value || '';
-  const options = state.options.filter(option => option.category === category);
+  const options = getVisibleOptions(category, form);
   const meetingMode = isMeetingCategory(category);
+  const meetingCommitteeMode = isMeetingCommitteeCategory(category);
   const appealTypeMode = category === 'appeal_type';
-  renderTableHead(meetingMode, appealTypeMode);
+  const caseSubjectMode = isCaseSubjectCategory(category);
+  renderTableHead(meetingMode, appealTypeMode, caseSubjectMode, meetingCommitteeMode);
 
   if (!options.length) {
-    body.innerHTML = `<tr><td colspan="${meetingMode ? 5 : appealTypeMode ? 5 : 3}">Значения не найдены</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${meetingMode || appealTypeMode || caseSubjectMode ? 5 : 3}">${caseSubjectMode && !getCaseCategoryOptions().length ? 'Сначала создайте категорию спора' : 'Значения не найдены'}</td></tr>`;
     return;
   }
 
@@ -72,11 +80,41 @@ function renderOptions() {
     ? renderMeetingOptionRow(option)
     : appealTypeMode
       ? renderAppealTypeOptionRow(option, index, options.length)
+      : caseSubjectMode
+        ? renderCaseSubjectOptionRow(option, index)
       : renderSimpleOptionRow(option, index)
   ).join('');
 }
 
-function renderTableHead(meetingMode, appealTypeMode = false) {
+function getVisibleOptions(category, form) {
+  const options = state.options.filter(option => option.category === category);
+  if (!isCaseSubjectCategory(category)) return options;
+  const parentId = String(form?.elements.parent_id?.value || '');
+  return options.filter(option => String(option.parent_id || '') === parentId);
+}
+
+function getCaseCategoryOptions() {
+  return state.options
+    .filter(option => option.category === 'case_category')
+    .sort((a, b) => String(a.value || '').localeCompare(String(b.value || ''), 'ru'));
+}
+
+function syncCaseSubjectParentOptions(form) {
+  const select = form?.elements.parent_id;
+  if (!select) return;
+  const categories = getCaseCategoryOptions();
+  const current = String(select.value || '');
+  select.innerHTML = categories.length
+    ? categories.map(option => `<option value="${escapeAttr(option.id)}">${escapeHtml(option.value)}</option>`).join('')
+    : '<option value="">Нет категорий спора</option>';
+  if (categories.some(option => String(option.id) === current)) {
+    select.value = current;
+  } else {
+    select.value = categories[0]?.id || '';
+  }
+}
+
+function renderTableHead(meetingMode, appealTypeMode = false, caseSubjectMode = false, meetingCommitteeMode = false) {
   const head = document.querySelector('[data-admin-dictionaries-head]');
   if (!head) return;
   head.innerHTML = meetingMode
@@ -99,6 +137,24 @@ function renderTableHead(meetingMode, appealTypeMode = false) {
         <th></th>
       </tr>
     `
+      : caseSubjectMode
+        ? `
+      <tr>
+        <th>№</th>
+        <th>Категория спора</th>
+        <th>Предмет спора</th>
+        <th>Порядок</th>
+        <th></th>
+      </tr>
+    `
+      : meetingCommitteeMode
+        ? `
+      <tr>
+        <th>№</th>
+        <th>Комитет</th>
+        <th></th>
+      </tr>
+    `
       : `
       <tr>
         <th>№</th>
@@ -106,6 +162,21 @@ function renderTableHead(meetingMode, appealTypeMode = false) {
         <th></th>
       </tr>
     `;
+}
+
+function renderCaseSubjectOptionRow(option, index) {
+  return `
+    <tr>
+      <td>${index + 1}</td>
+      <td>${escapeHtml(option.parent_value || '')}</td>
+      <td>${escapeHtml(option.value)}</td>
+      <td>${escapeHtml(option.sort_order ?? 999)}</td>
+      <td class="admin-users-row-actions">
+        <button class="btn tiny" data-admin-option-edit="${escapeAttr(option.id)}" type="button">Изменить</button>
+        <button class="btn tiny danger" data-admin-option-delete="${escapeAttr(option.id)}" type="button">Удалить</button>
+      </td>
+    </tr>
+  `;
 }
 
 function renderSimpleOptionRow(option, index) {
@@ -157,14 +228,18 @@ function renderMeetingOptionRow(option) {
 
 async function saveOption(form) {
   const meetingMode = isMeetingCategory(form.elements.category.value);
+  const meetingCommitteeMode = isMeetingCommitteeCategory(form.elements.category.value);
+  const caseSubjectMode = isCaseSubjectCategory(form.elements.category.value);
   const payload = {
     id: form.elements.id.value || null,
     category: form.elements.category.value,
     value: form.elements.value.value.trim(),
   };
+  if (caseSubjectMode) payload.parent_id = form.elements.parent_id.value || '';
   if (payload.id) {
     const existing = state.options.find(option => String(option.id) === String(payload.id));
     if (existing?.category === 'appeal_type') payload.sort_order = Number(existing.sort_order ?? 999);
+    if (caseSubjectMode) payload.sort_order = Number(existing?.sort_order ?? 999);
   }
   if (meetingMode) {
     payload.position = form.elements.position.value.trim();
@@ -172,13 +247,18 @@ async function saveOption(form) {
     payload.is_leadership = form.elements.leadership_empty.checked ? 0 : 1;
   }
   if (!payload.value) {
-    setStatus(meetingMode ? 'Заполните ФИО участника.' : 'Заполните значение справочника.');
+    setStatus(meetingMode
+      ? 'Заполните ФИО участника.'
+      : meetingCommitteeMode
+        ? 'Заполните комитет.'
+        : (caseSubjectMode ? 'Заполните предмет спора.' : 'Заполните значение справочника.'));
     return;
   }
   const normalizedValue = normalizeDictionaryValue(payload.value);
   const duplicate = state.options.some(option =>
     option.category === payload.category
     && String(option.id) !== String(payload.id || '')
+    && (!caseSubjectMode || String(option.parent_id || '') === String(payload.parent_id || ''))
     && normalizeDictionaryValue(option.value) === normalizedValue
   );
   if (duplicate) {
@@ -189,6 +269,10 @@ async function saveOption(form) {
     setStatus('Заполните должность участника.');
     return;
   }
+  if (caseSubjectMode && !payload.parent_id) {
+    setStatus('Выберите категорию спора для предмета.');
+    return;
+  }
   try {
     await dbApi.saveAdminOption(payload);
     resetForm(form);
@@ -197,6 +281,8 @@ async function saveOption(form) {
   } catch (error) {
     setStatus(error.message === 'position_required'
       ? 'Заполните должность участника.'
+      : error.message === 'parent_category_required'
+        ? 'Выберите категорию спора для предмета.'
       : error.message === 'option_duplicate'
         ? 'Такое значение уже есть в справочнике.'
       : error.message || 'Ошибка сохранения.');
@@ -254,16 +340,21 @@ function fillForm(form, id) {
   form.elements.id.value = option.id;
   form.elements.category.value = option.category;
   form.elements.value.value = option.value || '';
+  if (form.elements.parent_id) form.elements.parent_id.value = option.parent_id || '';
   form.elements.position.value = option.position || '';
   form.elements.leadership.value = option.leadership || '';
   form.elements.leadership_empty.checked = Number(option.is_leadership ?? 1) === 0;
   updateFormMode(form);
+  if (form.elements.parent_id) form.elements.parent_id.value = option.parent_id || '';
+  renderOptions();
 }
 
 function resetForm(form) {
   const category = form.elements.category.value;
+  const parentId = form.elements.parent_id?.value || '';
   form.reset();
   form.elements.category.value = category;
+  if (form.elements.parent_id) form.elements.parent_id.value = parentId;
   form.elements.id.value = '';
   updateFormMode(form);
   setStatus('');
@@ -271,11 +362,22 @@ function resetForm(form) {
 
 function updateFormMode(form) {
   const meetingMode = isMeetingCategory(form.elements.category.value);
-  document.querySelector('[data-admin-dictionary-value-label]').textContent = meetingMode ? 'ФИО' : 'Значение';
+  const meetingCommitteeMode = isMeetingCommitteeCategory(form.elements.category.value);
+  const caseSubjectMode = isCaseSubjectCategory(form.elements.category.value);
+  document.querySelector('[data-admin-dictionary-value-label]').textContent = meetingMode
+    ? 'ФИО'
+    : meetingCommitteeMode
+      ? 'Комитет'
+      : (caseSubjectMode ? 'Предмет спора' : 'Значение');
+  syncCaseSubjectParentOptions(form);
+  document.querySelectorAll('[data-admin-subject-parent-field]').forEach(node => {
+    node.hidden = !caseSubjectMode;
+  });
   document.querySelectorAll('[data-admin-meeting-field]').forEach(node => {
     node.hidden = !meetingMode;
   });
   form.elements.position.required = meetingMode;
+  if (form.elements.parent_id) form.elements.parent_id.required = caseSubjectMode;
   if (!meetingMode) {
     form.elements.position.value = '';
     form.elements.leadership.value = '';
@@ -307,6 +409,14 @@ function renderLeadershipOptions() {
 
 function isMeetingCategory(category) {
   return meetingDictionaryCategories.has(String(category || ''));
+}
+
+function isCaseSubjectCategory(category) {
+  return String(category || '') === 'claim_subject';
+}
+
+function isMeetingCommitteeCategory(category) {
+  return String(category || '') === 'meeting_assignment_committee';
 }
 
 function formatOptionId(id) {

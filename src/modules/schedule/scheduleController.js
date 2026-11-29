@@ -502,7 +502,7 @@ function buildGroupedRows(rows) {
     group.cases.sort((a, b) => parseRuDateForSort(a.hearing_date || a.session_date) - parseRuDateForSort(b.hearing_date || b.session_date) || String(a.time || '').localeCompare(String(b.time || '')));
   });
 
-  groups.sort((a, b) => parseRuDateForSort(a.sessionDate) - parseRuDateForSort(b.sessionDate));
+  groups.sort((a, b) => compareScheduleDatesDesc(a.sessionDate, b.sessionDate));
 
   return groups;
 }
@@ -1017,6 +1017,17 @@ function parseRuDateForSort(value) {
   const [day, month, year] = String(normalizeRuDate(value) || value || '').split('.').map(Number);
   if (!day || !month || !year) return Number.MAX_SAFE_INTEGER;
   return new Date(year, month - 1, day).getTime();
+}
+
+function compareScheduleDatesDesc(a, b) {
+  const aTime = parseRuDateForSort(a);
+  const bTime = parseRuDateForSort(b);
+  const aInvalid = !Number.isFinite(aTime) || aTime === Number.MAX_SAFE_INTEGER;
+  const bInvalid = !Number.isFinite(bTime) || bTime === Number.MAX_SAFE_INTEGER;
+  if (aInvalid && bInvalid) return 0;
+  if (aInvalid) return 1;
+  if (bInvalid) return -1;
+  return bTime - aTime;
 }
 
 function ruDateToIso(value) {

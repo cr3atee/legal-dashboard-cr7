@@ -1,7 +1,7 @@
 ﻿import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
 import { getAuthSession, getCurrentUserName, isCurrentUserAdmin } from '../../auth/session.js';
-import { PERMISSIONS, hasPermission } from '../../core/permissions.js';
+import { PERMISSIONS, ROLE_LEVELS, hasPermission } from '../../core/permissions.js';
 
 const MONTHS = [
   '',
@@ -23,6 +23,8 @@ const TASK_COLORS = {
   "судебное_заседание": '#fff4e6',
   "процессуальный_срок": '#fff0f2',
   "поручение": '#fff0f2',
+  "поручение_с_совещания": '#eaf4ff',
+  "совещание": '#eef7ff',
   "отзыв": '#eaf0ff',
   "рабочая_заметка": '#f1f5ff',
   "личное": '#eaf8f3',
@@ -35,6 +37,8 @@ const TASK_ICONS = {
   "процессуальный_срок": '⏰',
   "отзыв": '✎',
   "поручение": '!',
+  "поручение_с_совещания": '↪',
+  "совещание": '▣',
   "рабочая_заметка": '📝',
   "личное": '●',
   "иное": '◆',
@@ -46,6 +50,8 @@ const TASK_ICON_COLORS = {
   "процессуальный_срок": '#d54654',
   "отзыв": '#2557d6',
   "поручение": '#d54654',
+  "поручение_с_совещания": '#1d4ed8',
+  "совещание": '#157ea1',
   "рабочая_заметка": '#2557d6',
   "личное": '#1d9b72',
   "иное": '#157ea1',
@@ -57,9 +63,11 @@ const TASK_LABELS = {
   "процессуальный_срок": 'Процессуальный срок',
   "отзыв": 'Отзыв/жалоба',
   "поручение": 'Контрольное поручение',
+  "совещание": 'Совещание',
   "рабочая_заметка": 'Рабочая заметка',
   "личное": 'Личный план',
   "иное": 'Иное',
+  "поручение_с_совещания": 'Поручение с совещания',
   "делегировано": 'Делегировано'
 };
 
@@ -68,15 +76,24 @@ const TASK_TYPE_HEARING = TASK_TYPE_KEYS[0];
 const TASK_TYPE_DEADLINE = TASK_TYPE_KEYS[1];
 const TASK_TYPE_RESPONSE = TASK_TYPE_KEYS[2];
 const TASK_TYPE_ASSIGNMENT = TASK_TYPE_KEYS[3];
-const TASK_TYPE_WORK_NOTE = TASK_TYPE_KEYS[4];
-const TASK_TYPE_PERSONAL = TASK_TYPE_KEYS[5];
-const TASK_TYPE_OTHER = TASK_TYPE_KEYS[6];
+const TASK_TYPE_MEETING = TASK_TYPE_KEYS[4];
+const TASK_TYPE_WORK_NOTE = TASK_TYPE_KEYS[5];
+const TASK_TYPE_PERSONAL = TASK_TYPE_KEYS[6];
+const TASK_TYPE_OTHER = TASK_TYPE_KEYS[7];
+const TASK_TYPE_MEETING_ASSIGNMENT = 'поручение_с_совещания';
+const ADMIN_ONLY_TASK_TYPES = new Set([
+  TASK_TYPE_ASSIGNMENT,
+  TASK_TYPE_MEETING,
+  TASK_TYPE_MEETING_ASSIGNMENT
+]);
 
 const WORK_TASK_TYPES = [
   TASK_TYPE_HEARING,
   TASK_TYPE_DEADLINE,
   TASK_TYPE_RESPONSE,
   TASK_TYPE_ASSIGNMENT,
+  TASK_TYPE_MEETING,
+  TASK_TYPE_MEETING_ASSIGNMENT,
   TASK_TYPE_WORK_NOTE,
   TASK_TYPE_OTHER
 ];
@@ -86,6 +103,8 @@ const TASK_VISIBLE_FIELDS = {
   [TASK_TYPE_DEADLINE]: ['court', 'subject', 'date', 'time', 'note_text'],
   [TASK_TYPE_RESPONSE]: ['court', 'subject', 'date', 'time', 'note_text'],
   [TASK_TYPE_ASSIGNMENT]: ['executor', 'court', 'subject', 'assignment', 'date', 'time'],
+  [TASK_TYPE_MEETING]: ['date', 'time', 'desc', 'subject', 'note_text'],
+  [TASK_TYPE_MEETING_ASSIGNMENT]: ['executor', 'date', 'time', 'subject', 'assignment', 'note_text'],
   [TASK_TYPE_WORK_NOTE]: ['date', 'time', 'note_text'],
   [TASK_TYPE_OTHER]: ['date', 'time', 'desc', 'court', 'subject', 'assignment', 'note_text']
 };
@@ -99,6 +118,7 @@ let state = {
   selectedUser: 'Администратор',
   selectedExecutorId: 0,
   calendarExecutors: [],
+  calendarLoadRequestId: 0,
   tasks: [],
   tasksByDate: new Map(),
   selectedTask: null,
@@ -138,7 +158,7 @@ function canChooseCalendarExecutor() {
 
 function canCreateCalendarAssignments() {
   const session = getAuthSession();
-  return Number(session?.role_level || 0) >= 3
+  return Number(session?.role_level || 0) >= ROLE_LEVELS.MAIN_ADMIN
     || hasPermission(PERMISSIONS.TECH_ADMIN_ASSIGN, session);
 }
 
@@ -178,6 +198,30 @@ function getTaskOwnerExecutorId(task = null) {
 
 function getCalendarFormSelectedType(form = document.querySelector('[data-calendar-task-form]')) {
   return form?.querySelector('input[name="type"]:checked')?.value || form?.elements.type?.value || '';
+}
+
+function getCalendarTaskTypeInputs(form = document.querySelector('[data-calendar-task-form]')) {
+  const controls = form?.elements?.type;
+  if (!controls) return [];
+  return typeof controls.length === 'number' ? Array.from(controls) : [controls];
+}
+
+function setCalendarFormTaskType(form, type = '') {
+  getCalendarTaskTypeInputs(form).forEach(input => {
+    input.checked = Boolean(type) && input.value === type;
+  });
+  if (form) form.dataset.initialType = type || '';
+}
+
+async function ensureCalendarExecutorsLoaded() {
+  if (!canChooseCalendarExecutor() || state.calendarExecutors.length) return;
+  await loadUsers();
+  syncUserSelects();
+  const form = document.querySelector('[data-calendar-task-form]');
+  if (form) {
+    populateCalendarTaskOwnerSelect(form, state.selectedTask);
+    syncCalendarScopeUi();
+  }
 }
 
 function getCalendarViewLabel() {
@@ -360,6 +404,7 @@ export function initCalendarPage() {
     }
 
     if (event.target.matches('[name="type"]')) {
+      if (ADMIN_ONLY_TASK_TYPES.has(event.target.value)) void ensureCalendarExecutorsLoaded();
       syncCalendarScopeUi();
       maybeAskToLinkGeneralCaseForType(event.target.value);
     }
@@ -546,7 +591,7 @@ function clearWeekPlanEdge(weekGrid) {
       state.pendingGeneralCase = row;
       applyGeneralCaseToTaskForm(form, row);
       form.elements.event_scope.value = 'work';
-      form.elements.type.value = 'рабочая_заметка';
+      setCalendarFormTaskType(form, TASK_TYPE_WORK_NOTE);
       form.elements.desc.value = form.elements.desc.value || `Заметка по делу № ${row.case_no || row.court_no || row.id}`;
       syncCalendarScopeUi();
       syncCalendarFormLinkButton();
@@ -666,18 +711,23 @@ function populateCalendarTaskOwnerSelect(form = document.querySelector('[data-ca
   if (!select) return;
 
   syncCalendarTaskOwnerFieldUi(form);
+  const ownerName = task ? String(getCalendarTaskOwner(task) || '').trim() : '';
   const currentText = select.selectedOptions?.[0]?.textContent?.trim() || select.value || '';
   const currentId = Number(select.value || 0)
     || getTaskOwnerExecutorId(task)
     || state.selectedExecutorId
     || Number(state.calendarExecutors.find(user => user.full_name === currentText)?.id || 0)
     || 0;
+  const executorOptions = state.calendarExecutors.map(user => `<option value="${escapeHtml(String(user.id))}">${escapeHtml(user.full_name)}</option>`);
+  if (!currentId && ownerName && !state.calendarExecutors.some(user => user.full_name === ownerName)) {
+    executorOptions.unshift(`<option value="${escapeHtml(ownerName)}">${escapeHtml(ownerName)}</option>`);
+  }
   const options = ['<option value="">Выберите исполнителя</option>']
-    .concat(state.calendarExecutors.map(user => `<option value="${escapeHtml(String(user.id))}">${escapeHtml(user.full_name)}</option>`))
+    .concat(executorOptions)
     .join('');
 
   select.innerHTML = options;
-  select.value = currentId ? String(currentId) : '';
+  select.value = currentId ? String(currentId) : ownerName || '';
   select.disabled = !canCreateCalendarAssignments() || !state.calendarExecutors.length || Boolean(task?.id);
 }
 
@@ -700,13 +750,17 @@ function getSelectedTaskOwnerExecutor(form = document.querySelector('[data-calen
 }
 
 async function loadCalendarTasks() {
+  const requestId = state.calendarLoadRequestId + 1;
+  state.calendarLoadRequestId = requestId;
+  const { currentYear, currentMonth } = state;
+  const { start, end } = getVisibleDateRange();
+  const currentUserName = getCurrentUserName() || state.selectedUser || 'Администратор';
+  const selectedExecutorName = getSelectedCalendarExecutor()?.full_name || '';
+
   const title = document.querySelector('[data-calendar-month-title]');
-  if (title) title.textContent = `${MONTHS[state.currentMonth]} ${state.currentYear}`;
+  if (title) title.textContent = `${MONTHS[currentMonth]} ${currentYear}`;
 
   try {
-    const { start, end } = getVisibleDateRange();
-    const currentUserName = getCurrentUserName() || state.selectedUser || 'Администратор';
-    const selectedExecutor = getSelectedCalendarExecutor();
     const requests = [
       dbApi.getCalendarTasks({
         start,
@@ -715,11 +769,11 @@ async function loadCalendarTasks() {
       })
     ];
 
-    if (selectedExecutor?.full_name) {
+    if (selectedExecutorName) {
       requests.push(dbApi.getCalendarTasks({
         start,
         end,
-        user: selectedExecutor.full_name,
+        user: selectedExecutorName,
         scope: 'work'
       }));
     }
@@ -736,8 +790,10 @@ async function loadCalendarTasks() {
         merged.push(task);
       }
     }
+    if (requestId !== state.calendarLoadRequestId) return;
     state.tasks = merged.sort((a, b) => `${getTaskDate(a)} ${getTaskTime(a)} ${a.id}`.localeCompare(`${getTaskDate(b)} ${getTaskTime(b)} ${b.id}`));
   } catch (error) {
+    if (requestId !== state.calendarLoadRequestId) return;
     state.tasks = [];
     console.warn('calendar load error', error);
   }
@@ -827,7 +883,7 @@ function renderCalendar() {
 
     const date = `${state.currentYear}-${String(state.currentMonth).padStart(2, '0')}-${String(dayNumber).padStart(2, '0')}`;
     const tasks = state.tasksByDate.get(date) || [];
-    const primaryTask = tasks.find(task => getTaskType(task) === 'поручение') || tasks[0] || null;
+    const primaryTask = tasks.find(task => getTaskType(task) === TASK_TYPE_MEETING_ASSIGNMENT || getTaskType(task) === TASK_TYPE_ASSIGNMENT) || tasks[0] || null;
     const bg = tasks.length > 1 ? '#f8f9fc' : (primaryTask ? getTaskBg(primaryTask) : '#ffffff');
     const icon = primaryTask ? getTaskIcon(primaryTask) : '';
     const iconColor = primaryTask ? getTaskIconColor(primaryTask) : '#687087';
@@ -931,10 +987,7 @@ function openNewTaskForm(dateOverride = null, options = {}) {
 }
 
 async function openNewAssignmentTaskForm(dateOverride = null) {
-  if (canCreateCalendarAssignments() && !state.calendarExecutors.length) {
-    await loadUsers();
-    syncUserSelects();
-  }
+  await ensureCalendarExecutorsLoaded();
   openNewTaskForm(dateOverride, {
     assignmentMode: true,
     initialType: TASK_TYPE_ASSIGNMENT
@@ -983,10 +1036,7 @@ function openTaskForm(task = null, dateOverride = null, options = {}) {
   form.elements.date.value = getTaskDate(task) || dateOverride || state.selectedDate;
   form.elements.end_date.value = task?.end_date || getTaskDate(task) || dateOverride || state.selectedDate;
   form.elements.event_scope.value = scope;
-  Array.from(form.elements.type || []).forEach(input => {
-    input.checked = Boolean(type) && input.value === type;
-  });
-  form.dataset.initialType = type;
+  setCalendarFormTaskType(form, type);
   form.dataset.caseQuestionShownTypes = '';
   form.elements.personal_kind.value = task?.personal_kind || 'Личное событие';
   form.elements.desc.value = getTaskDescription(task) || '';
@@ -1022,6 +1072,7 @@ function openTaskForm(task = null, dateOverride = null, options = {}) {
   syncCalendarScopeUi();
   syncCalendarFormLinkButton();
   dialog.showModal();
+  if (canCreateCalendarAssignments() && !state.calendarExecutors.length) void ensureCalendarExecutorsLoaded();
 }
 
 function closeTaskForm() {
@@ -1130,6 +1181,14 @@ async function saveTask(form) {
   const selectedType = getCalendarFormSelectedType(form);
   if (scope === 'work' && !WORK_TASK_TYPES.includes(selectedType)) {
     showCalendarFormError('Выберите тип записи');
+    return;
+  }
+  if (scope === 'work' && ADMIN_ONLY_TASK_TYPES.has(selectedType) && !existingTask && !canCreateCalendarAssignments()) {
+    showCalendarFormError('Этот тип записи может создавать только главный администратор или технический администратор.');
+    return;
+  }
+  if (scope === 'work' && selectedType === TASK_TYPE_MEETING_ASSIGNMENT && !Number(existingTask?.meeting_id || 0)) {
+    showCalendarFormError('Поручение с совещания создается в разделе Совещания через Протокол → Поручения.');
     return;
   }
   const assignmentExecutor = scope === 'work' && selectedType === TASK_TYPE_ASSIGNMENT && !existingTask
@@ -1483,6 +1542,10 @@ function normalizePk(value) {
   return String(value || '').trim().replace(/\s+/g, '').toLowerCase();
 }
 
+function normalizeText(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
+}
+
 function openTaskDetails(id) {
   const task = state.tasks.find(item => Number(item.id) === Number(id));
   if (!task) return;
@@ -1504,6 +1567,7 @@ function openTaskDetails(id) {
   if (body) {
     body.innerHTML = `
       ${renderDetailField('Тип', getTaskDisplayLabel(task))}
+      ${task.meeting_id ? renderDetailField('Связь', 'Совещание') : task.general_case_id ? renderDetailField('Связь', 'Дело общего перечня') : ''}
       ${renderDetailField('Событие', getTaskDescription(task))}
       ${renderDetailField('Период', formatTaskPeriod(task))}
       ${renderDetailField('Время', [getTaskTime(task), task.end_time].filter(Boolean).join(' — '))}
@@ -1710,7 +1774,7 @@ async function exportWeeklyPlan() {
 function getMeetingAssignmentWeekSummary(rows = []) {
   const today = toIsoDate(new Date());
   return rows
-    .filter(task => Number(task.meeting_id || 0) > 0 && getTaskType(task) === TASK_TYPE_ASSIGNMENT)
+    .filter(task => isMeetingAssignmentTask(task))
     .reduce((summary, task) => {
       const deadline = getTaskDate(task);
       const done = Number(task.done || 0) === 1;
@@ -1725,6 +1789,14 @@ function getMeetingAssignmentWeekSummary(rows = []) {
       }
       return summary;
     }, { doneOnTime: 0, overdue: 0, inProgress: 0 });
+}
+
+function isMeetingAssignmentTask(task = {}) {
+  const type = getTaskType(task);
+  if (!Number(task.meeting_id || 0)) return false;
+  if (type === TASK_TYPE_MEETING_ASSIGNMENT) return true;
+  return type === TASK_TYPE_ASSIGNMENT
+    && normalizeText(getTaskDescription(task) || task.assignment || '').startsWith(normalizeText('Срок исполнения поручения из совещания'));
 }
 
 function getVisibleDateRange() {
@@ -1911,6 +1983,8 @@ function renderWeekTask(task) {
   const background = customColor || getTaskBg(task);
   const time = getTaskTime(task);
   const linked = Number(task.general_case_id || 0) > 0;
+  const meetingLinked = Number(task.meeting_id || 0) > 0;
+  const linkLabel = meetingLinked ? ' · связано с совещанием' : linked ? ' · связано с делом' : '';
   const done = Number(task.done || 0) === 1;
   const draggable = !state.executionMode && !task.is_private_masked;
   const executorLabel = getTaskExecutorLabel(task);
@@ -1919,7 +1993,7 @@ function renderWeekTask(task) {
     <article class="calendar-week-task ${isTaskDelegated(task) ? 'is-delegated' : ''} ${done ? 'is-done' : ''}" draggable="${draggable ? 'true' : 'false'}" data-calendar-task-id="${task.id}" data-calendar-week-task-id="${task.id}" style="--week-task-bg: ${background}; --task-icon-color: ${getTaskIconColor(task)};">
       <span class="calendar-week-task-time">${escapeHtml(time || '—')}</span>
       <b>${escapeHtml(getTaskDescription(task) || getTaskDisplayLabel(task))}</b>
-      <small>${escapeHtml(getTaskDisplayLabel(task))}${linked || Number(task.meeting_id || 0) > 0 ? ' · связано с делом' : ''}</small>
+      <small>${escapeHtml(getTaskDisplayLabel(task))}${linkLabel}</small>
       ${executorLabel ? `<small>Исполнитель: ${escapeHtml(executorLabel)}</small>` : ''}
       ${done ? '<span class="calendar-week-task-done">Исполнено</span>' : ''}
       ${getTaskNote(task) ? `<p>${escapeHtml(getTaskNote(task))}</p>` : ''}
@@ -2421,13 +2495,24 @@ function syncCalendarOtherFields(isOther) {
 }
 
 function syncCalendarAssignmentTypeAvailability(form = document.querySelector('[data-calendar-task-form]')) {
-  const input = form?.querySelector('[name="type"][value="' + TASK_TYPE_ASSIGNMENT + '"]');
-  if (!input) return;
-  const currentTaskIsAssignment = Boolean(state.selectedTask?.id && getTaskType(state.selectedTask) === TASK_TYPE_ASSIGNMENT);
-  const available = canCreateCalendarAssignments() || currentTaskIsAssignment;
-  input.disabled = !available;
-  input.closest('label')?.toggleAttribute('hidden', !available);
-  if (!available && input.checked) input.checked = false;
+  if (!form) return;
+  const currentType = state.selectedTask?.id ? getTaskType(state.selectedTask) : '';
+  const canCreateAdminType = canCreateCalendarAssignments();
+  getCalendarTaskTypeInputs(form).forEach(input => {
+    if (!ADMIN_ONLY_TASK_TYPES.has(input.value)) return;
+    const available = canCreateAdminType || currentType === input.value;
+    input.disabled = !available;
+    input.closest('label')?.toggleAttribute('hidden', !available);
+    if (!available && input.checked) input.checked = false;
+  });
+}
+
+function syncCalendarDateFieldLabel(form, selectedType) {
+  const label = form?.querySelector('[data-calendar-field="date"] > span');
+  if (!label) return;
+  label.textContent = [TASK_TYPE_ASSIGNMENT, TASK_TYPE_MEETING_ASSIGNMENT].includes(selectedType)
+    ? 'Срок исполнения'
+    : 'Дата';
 }
 
 function syncCalendarScopeUi() {
@@ -2449,6 +2534,7 @@ function syncCalendarScopeUi() {
   if (workTypes) workTypes.hidden = isPersonal;
   if (privacyHint) privacyHint.hidden = !isPersonal;
   if (noteLabel) noteLabel.textContent = isPersonal ? 'Приватная заметка' : 'Заметка / напоминание';
+  syncCalendarDateFieldLabel(form, selectedType);
 
   const configurableFields = ['executor', 'date', 'time', 'desc', 'court', 'subject', 'assignment', 'note_text'];
   const visibleFields = isPersonal ? ['note_text'] : (TASK_VISIBLE_FIELDS[selectedType] || []);
@@ -2464,7 +2550,11 @@ function syncCalendarScopeUi() {
   if (caseFields) {
     caseFields.hidden = !['court', 'subject', 'assignment'].some(name => visibleFields.includes(name));
   }
-  setCalendarFieldVisible('executor', !isPersonal && selectedType === TASK_TYPE_ASSIGNMENT && canCreateCalendarAssignments() && !state.selectedTask?.id);
+  const isAssignmentType = selectedType === TASK_TYPE_ASSIGNMENT || selectedType === TASK_TYPE_MEETING_ASSIGNMENT;
+  const shouldShowExecutor = !isPersonal
+    && isAssignmentType
+    && (canCreateCalendarAssignments() || Boolean(state.selectedTask?.id));
+  setCalendarFieldVisible('executor', shouldShowExecutor);
 
   if (linkButton) linkButton.hidden = true;
   syncCalendarFormLinkButton();
@@ -2481,6 +2571,7 @@ function isHardCalendarConflict(task) {
   return type === 'судебное_заседание'
     || type === 'процессуальный_срок'
     || type === 'поручение'
+    || type === TASK_TYPE_MEETING_ASSIGNMENT
     || text.includes('срок')
     || text.includes('последний день');
 }

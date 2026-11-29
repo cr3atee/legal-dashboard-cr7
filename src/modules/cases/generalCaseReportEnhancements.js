@@ -84,7 +84,7 @@ function patchCaseSaveMethods() {
 
 async function refreshCaseRows() {
   if (state.loadingRows) return state.loadingRows;
-  state.loadingRows = dbApi.getGeneralCases()
+  state.loadingRows = dbApi.getGeneralCases({ loading: false })
     .then(rows => {
       state.rowsById.clear();
       (Array.isArray(rows) ? rows : []).forEach(row => state.rowsById.set(Number(row.id), row));

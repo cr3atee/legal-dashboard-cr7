@@ -4,6 +4,7 @@ import { hasPermission, PERMISSIONS, ROLE_LEVELS } from '../../core/permissions.
 
 const DEFAULT_PREVIOUS_YEAR_MESSAGE =
   'В правовой системе «ЮрСфера» данные за предыдущий год отсутствуют';
+const UNASSIGNED_CASES_RESULT_LABEL = 'Не назначенные дела';
 
 const state = {
   initialized: false,
@@ -21,6 +22,7 @@ const state = {
   latestData: null,
   latestStructureRows: [],
   latestCategoryRows: [],
+  latestDisputeResultRows: [],
   latestOverdueTasksByUser: new Map(),
   latestRemainingTasksByUser: new Map(),
   openOverdueUserKey: '',
@@ -863,10 +865,17 @@ function renderQuarterlyReport(root, data = {}) {
     'category_subjects',
     'subjects',
   ]), categories);
+  const disputeResultRows = normalizeDisputeResultRows(getRows(quarter, data, [
+    'dispute_result_rows',
+    'dispute_results',
+    'results_by_dispute',
+    'review_result_distribution',
+  ]));
 
   state.latestData = data;
   state.latestCategoryRows = categories;
   state.latestStructureRows = sortStructureRows(structureRows);
+  state.latestDisputeResultRows = sortDisputeResultRows(disputeResultRows);
   if (!state.selectedCategory && categories.length) {
     state.selectedCategory = categories[0].category;
   }
@@ -874,6 +883,7 @@ function renderQuarterlyReport(root, data = {}) {
   renderQuarterInflow(root, metrics, categories, quarter, data);
   renderExecutorReport(root, getRows(quarter, data, ['executor_report', 'by_executor', 'executor_categories']));
   renderQuarterTotals(root, quarter, data, metrics);
+  renderDisputeResultChart(root);
   renderStructureChart(root);
   renderStructureTable(root);
 }
@@ -1071,6 +1081,31 @@ function renderStructureChart(root) {
   }).join('')}</div>` : emptyState('Нет данных по структуре дел за выбранный период.');
 }
 
+function renderDisputeResultChart(root) {
+  const node = root.querySelector('[data-reports-dispute-result-chart]');
+  if (!node) return;
+  const rows = state.latestDisputeResultRows;
+  const total = rows.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const max = Math.max(...rows.map(row => Number(row.count || 0)), 1);
+  node.innerHTML = rows.length ? `
+    <div class="reports-dispute-result-chart-list" role="list">
+      ${rows.map(row => {
+        const count = Number(row.count || 0);
+        const width = Math.max(count ? 8 : 0, Math.round((count / max) * 100));
+        const share = total ? (count / total) * 100 : Number(row.share || 0);
+        const color = getCategoryColor(row.result);
+        return `
+          <div class="reports-dispute-result-bar" role="listitem" style="--dispute-result-width:${width}%; --dispute-result-color:${color}">
+            <span class="reports-dispute-result-name" title="${escapeAttr(row.result)}">${escapeHtml(row.result)}</span>
+            <span class="reports-dispute-result-track" aria-hidden="true"><i></i></span>
+            <b>${formatMaybeNumber(count)} (${formatPercent(share)})</b>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  ` : emptyState('Нет данных по результатам спора за выбранный период.');
+}
+
 function renderStructureBreakdown(root) {
   const node = root.querySelector('[data-reports-subject-breakdown]');
   if (!node) return;
@@ -1249,6 +1284,26 @@ function normalizeCategoryRows(rows) {
   })).filter(row => row.category);
 }
 
+function normalizeDisputeResultRows(rows) {
+  const map = new Map();
+  rows.forEach(row => {
+    const result = normalizeDisputeResultLabel(row.result || row.review_result || row.name || row.label);
+    const item = map.get(result) || { result, count: 0, share: 0 };
+    item.count += Number(row.count ?? row.value ?? row.quarter_count ?? 0);
+    item.share += Number(row.share ?? row.percent ?? 0);
+    map.set(result, item);
+  });
+  return [...map.values()].filter(row => row.result);
+}
+
+function normalizeDisputeResultLabel(value) {
+  const text = String(value || '').trim();
+  if (!text) return UNASSIGNED_CASES_RESULT_LABEL;
+  return text.toLocaleLowerCase('ru-RU') === 'результат не указан'
+    ? UNASSIGNED_CASES_RESULT_LABEL
+    : text;
+}
+
 function normalizeStructureRows(rows, categories) {
   const normalized = rows.map(row => ({
     category: String(row.category || row.dispute_category || 'Без категории'),
@@ -1279,6 +1334,14 @@ function sortStructureRows(rows) {
     return withShare.sort((a, b) => String(a.category).localeCompare(String(b.category), 'ru') || Number(b.count || 0) - Number(a.count || 0));
   }
   return withShare.sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.category).localeCompare(String(b.category), 'ru'));
+}
+
+function sortDisputeResultRows(rows) {
+  const total = rows.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  return rows.map(row => ({
+    ...row,
+    share: row.share || (total ? (Number(row.count || 0) / total) * 100 : 0),
+  })).sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.result || '').localeCompare(String(b.result || ''), 'ru'));
 }
 
 function normalizeAppealRows(appeals = {}) {

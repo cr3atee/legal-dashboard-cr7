@@ -74,3 +74,17 @@ legal-dashboard/
 /coverage/
 /test-results/
 /playwright-report/
+
+# Local release output and caches (standalone map sources are retained)
+/.npm-cache-map/
+/.codex-run/
+/release-codex-exe/
+/release-map-exe/*
+!/release-map-exe/staging/
+/artifacts/
+__pycache__/
+*.py[cod]
+
+# Generated map bundles; source assets such as the logo remain tracked
+/public/assets/index-*.js
+/public/assets/index-*.css

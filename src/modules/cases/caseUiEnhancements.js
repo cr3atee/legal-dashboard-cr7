@@ -88,7 +88,7 @@ function handleInput(event) {
 
 async function refreshRows() {
   try {
-    rememberRows(await dbApi.getGeneralCases());
+    rememberRows(await dbApi.getGeneralCases({ loading: false }));
     schedule();
   } catch {}
 }

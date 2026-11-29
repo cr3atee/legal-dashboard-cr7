@@ -5,7 +5,7 @@ export function initControlledHistoryCompactDateUi() {
   initialized = true;
 
   document.addEventListener('click', event => {
-    const button = event.target.closest?.('[data-history-pick-today]');
+    const button = event.target.closest?.('[data-history-pick-date]');
     if (!button) return;
 
     event.preventDefault();
@@ -38,17 +38,12 @@ function enhanceHistoryRows() {
   document.querySelectorAll('[data-controlled-history-rows] [data-history-id]').forEach(row => {
     const dateInput = row.querySelector('[data-history-date]');
     const timeInput = row.querySelector('[data-history-time]');
-    const button = row.querySelector('[data-history-pick-today]');
+    const button = row.querySelector('[data-history-pick-date]');
     if (!(dateInput instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement)) return;
 
     row.classList.add('controlled-history-row-compact');
     dateInput.classList.add('controlled-history-date-compact');
     timeInput?.classList.add('controlled-history-time-compact');
-
-    if (!String(dateInput.value || '').trim()) {
-      dateInput.value = formatTodayRu();
-      dateInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
 
     button.textContent = '📅';
     button.title = 'Выбрать дату';

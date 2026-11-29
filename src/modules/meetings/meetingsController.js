@@ -18,6 +18,16 @@ const DEFAULTS = {
   protocol_report_text: 'О проделанной работе проинформировать правовой комитет администрации города Барнаула до '
 };
 
+const MEETING_ASSIGNMENT_COMMITTEE_CATEGORY = 'meeting_assignment_committee';
+const MEETING_ASSIGNMENT_CALENDAR_TYPE = 'поручение_с_совещания';
+const FALLBACK_PROTOCOL_COMMITTEES = [
+  'по делам молодежи',
+  'по жилищно-коммунальному хозяйству',
+  'по дорожному хозяйству и транспорту',
+  'по образованию',
+  'по социальным вопросам'
+];
+
 let state = {
   initialized: false,
   rows: [],
@@ -25,16 +35,20 @@ let state = {
   selectedId: null,
   search: '',
   agendaRows: [''],
-  taskRows: [{ committee: '', task: '', date: '', priority: '', general_case_id: '', done: false }],
+  taskRows: [{ committee: '', task: '', date: '', time: '', general_case_id: '', done: false }],
   docType: 'participants',
   people: { msu_ip: [], invited_ip: [] },
   peopleLoaded: { msu_ip: false, invited_ip: false },
+  committeeOptions: [],
+  committeeOptionsLoaded: false,
   selectedPeople: { msu_ip: new Set(), invited_ip: new Set() },
   expandedPeople: { msu_ip: new Set(), invited_ip: new Set() },
-  generalCases: [],
-  generalCasesLoaded: false,
   isFilling: false,
-  flow: 'landing'
+  flow: 'landing',
+  meetingDocuments: [],
+  meetingDocumentsLoading: false,
+  meetingDocumentsFolderPath: '',
+  meetingDocumentsError: ''
 };
 
 export function initMeetingsPage() {
@@ -113,11 +127,32 @@ export function initMeetingsPage() {
     if (typePick) chooseMeetingType(typePick.dataset.meetingsTypePick);
 
     if (event.target.closest('[data-meetings-attach]')) {
-      document.querySelector('[data-meetings-file-input]')?.click();
+      event.preventDefault();
+      event.stopPropagation();
+      chooseMeetingDocuments();
+      return;
     }
 
-    if (event.target.closest('[data-meetings-open-file]')) {
-      openAttachedMeetingFile();
+    if (event.target.closest('[data-meetings-open-folder]')) {
+      event.preventDefault();
+      event.stopPropagation();
+      openMeetingDocumentsFolder();
+      return;
+    }
+
+    const openDocument = event.target.closest('[data-meetings-open-document]');
+    if (openDocument) {
+      event.preventDefault();
+      event.stopPropagation();
+      openMeetingDocument(openDocument.dataset.meetingsOpenDocument);
+      return;
+    }
+
+    const deleteDocument = event.target.closest('[data-meetings-delete-document]');
+    if (deleteDocument) {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteMeetingDocument(deleteDocument.dataset.meetingsDeleteDocument);
       return;
     }
 
@@ -188,6 +223,13 @@ export function initMeetingsPage() {
     if (event.target.closest('[data-meetings-task-add]')) { state.taskRows.push(createEmptyProtocolTask()); renderTaskRows(); }
     if (event.target.closest('[data-meetings-task-remove]')) { if (state.taskRows.length > 1) state.taskRows.pop(); renderTaskRows(); }
 
+    const taskDateButton = event.target.closest('[data-meetings-task-pick-date]');
+    if (taskDateButton) {
+      event.preventDefault();
+      openMeetingTaskDatePicker(taskDateButton);
+      return;
+    }
+
     const openRowBtn = event.target.closest('[data-meetings-open-row]');
     if (openRowBtn) {
       event.preventDefault();
@@ -232,7 +274,10 @@ export function initMeetingsPage() {
       window.__meetingsSearchTimer = setTimeout(applySearchAndRender, 150);
     }
 
-    if (event.target.matches('[data-meetings-date]')) formatDate(event.target);
+    if (event.target.matches('[data-meetings-date]')) {
+      formatDate(event.target);
+      syncMeetingTaskNativeDate(event.target);
+    }
     if (event.target.matches('[data-meetings-time]')) formatTime(event.target);
 
     const agendaInput = event.target.closest('[data-meetings-agenda-index]');
@@ -271,12 +316,19 @@ export function initMeetingsPage() {
 
 
 document.addEventListener('change', event => {
-  if (event.target.matches('[data-meetings-file-input]')) {
-    const file = event.target.files?.[0];
-    const form = document.querySelector('[data-meetings-form]');
-    if (file && form?.elements.attachment_path) {
-      form.elements.attachment_path.value = file.path || file.name;
+  const taskNativeDate = event.target.closest('[data-meetings-task-native-date]');
+  if (taskNativeDate) {
+    const dateInput = taskNativeDate.closest('[data-meetings-task-date]')?.querySelector('[data-meetings-task-field="date"]');
+    if (dateInput) {
+      dateInput.value = isoToRuDate(taskNativeDate.value);
+      dateInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    return;
+  }
+
+  if (event.target.matches('[data-meetings-file-input]')) {
+    uploadSelectedMeetingDocuments(event.target);
+    return;
   }
 
   if (event.target.matches('[name="protocol_report_enabled"]')) {
@@ -409,7 +461,7 @@ function getDocTypeDescription(type = state.docType) {
     agenda: 'Заполните вопросы повестки и участников совещания.',
     telegram: 'Заполните параметры телефонограммы и отправки.',
     protocol: 'Заполните поручения, сроки и данные протокола.',
-    documents: 'Прикрепите файл совещания или откройте уже сохранённый документ.',
+    documents: 'Прикрепите документы совещания или откройте папку с файлами.',
   }[type] || 'Заполните поля выбранного раздела совещания.';
 }
 
@@ -439,23 +491,203 @@ function handleMeetingBreadcrumbAction(action) {
   }
 }
 
-async function openAttachedMeetingFile() {
+function getCurrentMeetingIdFromForm() {
   const form = document.querySelector('[data-meetings-form]');
-  const value = normalizeAttachmentPath(form?.elements.attachment_path?.value);
-  if (!value) {
+  return Number(form?.elements.id?.value || state.selectedId || 0);
+}
+
+function chooseMeetingDocuments() {
+  const meetingId = getCurrentMeetingIdFromForm();
+  if (!meetingId) {
+    alert('Сначала сохраните совещание, чтобы создать папку документов.');
+    return;
+  }
+  document.querySelector('[data-meetings-file-input]')?.click();
+}
+
+async function uploadSelectedMeetingDocuments(input) {
+  const files = Array.from(input?.files || []);
+  input.value = '';
+  if (!files.length) return;
+
+  const meetingId = getCurrentMeetingIdFromForm();
+  if (!meetingId) {
+    alert('Сначала сохраните совещание, чтобы создать папку документов.');
+    return;
+  }
+
+  try {
+    for (const file of files) {
+      const dataBase64 = await readFileAsDataUrl(file);
+      await dbApi.uploadMeetingDocument(meetingId, {
+        original_name: file.name,
+        mime_type: file.type || '',
+        data_base64: dataBase64
+      });
+    }
+    showNotification(files.length === 1 ? 'Документ прикреплен' : `Документы прикреплены: ${files.length}`);
+    await loadMeetingDocuments(meetingId);
+    await loadMeetings();
+  } catch (error) {
+    alert('Не удалось прикрепить документ:\n' + error.message);
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function loadMeetingDocuments(meetingId) {
+  state.meetingDocuments = [];
+  state.meetingDocumentsFolderPath = '';
+  state.meetingDocumentsLoading = true;
+  state.meetingDocumentsError = '';
+  renderMeetingDocuments();
+
+  if (!meetingId) {
+    state.meetingDocumentsLoading = false;
+    renderMeetingDocuments();
+    return;
+  }
+
+  try {
+    state.meetingDocuments = await dbApi.getMeetingDocuments(meetingId);
+    state.meetingDocumentsFolderPath = state.meetingDocuments.find(documentRow => documentRow.folder_path)?.folder_path || '';
+  } catch (error) {
+    state.meetingDocuments = [];
+    state.meetingDocumentsError = error.message || 'Не удалось загрузить документы.';
+  } finally {
+    state.meetingDocumentsLoading = false;
+    renderMeetingDocuments();
+  }
+}
+
+function renderMeetingDocuments() {
+  const list = document.querySelector('[data-meetings-documents-list]');
+  const folder = document.querySelector('[data-meetings-documents-folder]');
+  const form = document.querySelector('[data-meetings-form]');
+  const meetingId = getCurrentMeetingIdFromForm();
+  if (form?.elements.attachment_path && !state.meetingDocumentsLoading) {
+    form.elements.attachment_path.value = state.meetingDocuments[0]?.file_path || '';
+  }
+
+  if (folder) {
+    if (state.meetingDocumentsFolderPath) {
+      folder.textContent = `Папка: ${state.meetingDocumentsFolderPath}`;
+    } else if (meetingId) {
+      folder.textContent = 'Папка будет создана при первом прикреплении документа или открытии папки';
+    } else {
+      folder.textContent = 'Папка будет создана после сохранения совещания';
+    }
+  }
+
+  if (!list) return;
+  if (state.meetingDocumentsLoading) {
+    list.innerHTML = '<div class="meetings-documents-empty">Загрузка документов...</div>';
+    return;
+  }
+  if (state.meetingDocumentsError) {
+    list.innerHTML = `<div class="meetings-documents-empty error">Не удалось загрузить документы: ${escapeHtml(state.meetingDocumentsError)}</div>`;
+    return;
+  }
+  if (!state.meetingDocuments.length) {
+    list.innerHTML = '<div class="meetings-documents-empty">Документы не прикреплены</div>';
+    return;
+  }
+
+  list.innerHTML = state.meetingDocuments.map(documentRow => `
+    <div class="meetings-document-row">
+      <div class="meetings-document-main">
+        <strong>${escapeHtml(documentRow.original_name || 'Документ')}</strong>
+        <span>${[formatFileSize(documentRow.size_bytes), formatText(documentRow.created_at), documentRow.file_exists ? '' : 'файл не найден'].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div class="meetings-document-actions">
+        <button class="btn tiny" data-meetings-open-document="${escapeAttr(documentRow.id)}" type="button">Открыть</button>
+        <button class="btn tiny danger" data-meetings-delete-document="${escapeAttr(documentRow.id)}" type="button">Удалить</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function openMeetingDocument(documentId) {
+  const meetingId = getCurrentMeetingIdFromForm();
+  const documentRow = state.meetingDocuments.find(item => String(item.id) === String(documentId));
+  if (!meetingId || !documentRow) {
+    alert('Документ не найден в текущем совещании.');
+    return;
+  }
+
+  try {
+    await dbApi.openMeetingDocument(meetingId, documentRow.id);
+    return;
+  } catch (error) {
+    if (!documentRow.file_path) {
+      alert('Не удалось открыть документ:\n' + error.message);
+      return;
+    }
+  }
+
+  await openFileByPathFallback(documentRow.file_path);
+}
+
+async function deleteMeetingDocument(documentId) {
+  const meetingId = getCurrentMeetingIdFromForm();
+  const documentRow = state.meetingDocuments.find(item => String(item.id) === String(documentId));
+  if (!meetingId || !documentRow) {
+    alert('Документ не найден в текущем совещании.');
+    return;
+  }
+  if (!confirm(`Удалить документ "${documentRow.original_name || 'Документ'}"?`)) return;
+
+  try {
+    await dbApi.deleteMeetingDocument(meetingId, documentRow.id);
+    showNotification('Документ удален');
+    await loadMeetingDocuments(meetingId);
+  } catch (error) {
+    alert('Не удалось удалить документ:\n' + error.message);
+  }
+}
+
+async function openMeetingDocumentsFolder() {
+  const meetingId = getCurrentMeetingIdFromForm();
+  if (!meetingId) {
+    alert('Сначала сохраните совещание, чтобы создать папку документов.');
+    return;
+  }
+
+  try {
+    const result = await dbApi.openMeetingDocumentsFolder(meetingId);
+    state.meetingDocumentsFolderPath = result?.path || state.meetingDocumentsFolderPath;
+    renderMeetingDocuments();
+    return;
+  } catch (error) {
+    const folder = await dbApi.getMeetingDocumentsFolder(meetingId).catch(() => null);
+    const result = folder?.path ? await openLocalFolderViaElectron(folder.path) : { handled: false };
+    if (!result.handled || !result.ok) alert(result.message || error.message || 'Не удалось открыть папку документов.');
+  }
+}
+
+async function openFileByPathFallback(value) {
+  const normalized = normalizeAttachmentPath(value);
+  if (!normalized) {
     alert('Файл не прикреплен. Сначала прикрепите документ.');
     return;
   }
 
-  if (isLocalFilePath(value)) {
-    const result = await openLocalFileViaElectron(value);
+  if (isLocalFilePath(normalized)) {
+    const result = await openLocalFileViaElectron(normalized);
     if (result.handled) {
       if (!result.ok) alert(result.message || 'Не удалось открыть документ.');
       return;
     }
   }
 
-  const url = buildOpenableFileUrl(value);
+  const url = buildOpenableFileUrl(normalized);
   if (!url) {
     alert('Локальный путь файла недоступен из браузера. Откройте приложение в desktop-режиме или прикрепите документ заново.');
     return;
@@ -467,8 +699,16 @@ async function openAttachedMeetingFile() {
       alert('Не удалось открыть документ. Проверьте, не заблокированы ли всплывающие окна.');
     }
   } catch {
-    alert('Не удалось открыть документ. Проверьте путь:\n' + value);
+    alert('Не удалось открыть документ. Проверьте путь:\n' + normalized);
   }
+}
+
+function formatFileSize(value) {
+  const bytes = Number(value || 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} КБ`;
+  return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} МБ`;
 }
 
 function normalizeAttachmentPath(value = '') {
@@ -503,6 +743,24 @@ async function openLocalFileViaElectron(value = '') {
       handled: true,
       ok: response.ok,
       message: text || (response.ok ? '' : 'Не удалось открыть документ.'),
+    };
+  } catch {
+    return { handled: false };
+  }
+}
+
+async function openLocalFolderViaElectron(value = '') {
+  try {
+    const response = await fetch(`/meetings/open-local-folder?path=${encodeURIComponent(value)}`, {
+      cache: 'no-store',
+    });
+    const contentType = response.headers.get('content-type') || '';
+    const text = await response.text();
+    if (!contentType.includes('text/plain')) return { handled: false };
+    return {
+      handled: true,
+      ok: response.ok,
+      message: text || (response.ok ? '' : 'Не удалось открыть папку.'),
     };
   } catch {
     return { handled: false };
@@ -700,6 +958,7 @@ function fillForm(row = {}, targetDocType = null) {
   if (state.docType === 'agenda') refreshAgendaParticipantRows();
   renderPeopleTree('msu_ip');
   renderPeopleTree('invited_ip');
+  loadMeetingDocuments(row.id).catch(() => {});
 }
 
 function clearForm(keepOpen = true) {
@@ -719,6 +978,10 @@ function clearForm(keepOpen = true) {
   state.selectedPeople.invited_ip = new Set();
   state.agendaRows = [''];
   state.taskRows = [createEmptyProtocolTask()];
+  state.meetingDocuments = [];
+  state.meetingDocumentsFolderPath = '';
+  state.meetingDocumentsError = '';
+  state.meetingDocumentsLoading = false;
 
   setDocType('participants');
   renderAgendaRows();
@@ -727,6 +990,7 @@ function clearForm(keepOpen = true) {
   renderSelectedCounters();
   renderPeopleTree('msu_ip');
   renderPeopleTree('invited_ip');
+  renderMeetingDocuments();
 
   document.querySelector('[data-meetings-editor-title]').textContent = getDocTypeTitle(state.docType);
   document.querySelector('[data-meetings-current-id]').textContent = 'Заполните поля выбранного типа совещания';
@@ -751,7 +1015,7 @@ function renderAgendaRows() {
 }
 
 function createEmptyProtocolTask() {
-  return { committee: '', committees: [''], task: '', date: '', priority: '', general_case_id: '', done: false };
+  return { committee: '', committees: [''], task: '', date: '', time: '', general_case_id: '', done: false };
 }
 
 function renderTaskRows() {
@@ -773,14 +1037,15 @@ function renderTaskRows() {
     state.taskRows = [createEmptyProtocolTask()];
   }
 
-  const caseOptions = state.generalCases.map(row => `<option value="${escapeAttr(row.id)}">${escapeHtml(formatMeetingCaseOption(row))}</option>`).join('');
-
   box.innerHTML = `
-    ${protocolMode ? '<datalist id="meetingsGeneralCasesList">' + caseOptions + '</datalist><div class="meetings-task-header protocol"><span></span><span>Кому</span><span>Поручение</span><span>Срок</span><span>Дело</span><span>Приоритет</span><span>✓</span></div>' : ''}
+    ${protocolMode ? '<div class="meetings-task-header protocol"><span></span><span>Кому</span><span>Поручение</span><span>Срок</span><span>Время</span><span>✓</span></div>' : ''}
     ${agendaMode ? '<div class="meetings-task-header agenda-speakers"><span></span><span>ФИО</span><span>Должность</span><span>№</span><span>Информирует</span></div>' : ''}
     ${state.taskRows.map((row, index) => {
       const committees = normalizeCommitteeList(row);
-      if (protocolMode) row.committees = committees;
+      if (protocolMode) {
+        row.committees = committees;
+        row.date = formatMeetingDateValue(row.date);
+      }
       return `
         <div class="meetings-task-row ${protocolMode ? 'protocol' : ''} ${agendaMode ? 'agenda' : ''}">
           <span>${index + 1}.</span>
@@ -796,14 +1061,12 @@ function renderTaskRows() {
           </div>` : ''}
           ${agendaMode ? `<input data-meetings-task-index="${index}" data-meetings-task-field="committee" value="${escapeAttr(row.committee || '')}" readonly placeholder="ФИО участника">` : ''}
           <input data-meetings-task-index="${index}" data-meetings-task-field="task" value="${escapeAttr(row.task || '')}" ${agendaMode ? 'readonly' : ''} placeholder="${protocolMode ? 'Поручение' : 'Должность'}">
-          <input data-meetings-task-index="${index}" data-meetings-task-field="date" ${agendaMode ? 'maxlength="3"' : 'data-meetings-date maxlength="10"'} value="${escapeAttr(row.date || '')}" placeholder="${agendaMode ? '№' : 'ДД.ММ.ГГГГ'}">
-          ${protocolMode ? `<input list="meetingsGeneralCasesList" data-meetings-task-index="${index}" data-meetings-task-field="general_case_id" value="${escapeAttr(row.general_case_id || '')}" placeholder="ID дела">` : ''}
-          ${protocolMode ? `<select data-meetings-task-index="${index}" data-meetings-task-field="priority" aria-label="Приоритет поручения">
-            <option value="" ${!row.priority ? 'selected' : ''}>Обычный</option>
-            <option value="Высокий" ${row.priority === 'Высокий' ? 'selected' : ''}>Высокий</option>
-            <option value="Средний" ${row.priority === 'Средний' ? 'selected' : ''}>Средний</option>
-            <option value="Низкий" ${row.priority === 'Низкий' ? 'selected' : ''}>Низкий</option>
-          </select>` : ''}
+          ${protocolMode ? `<div class="meetings-task-date" data-meetings-task-date>
+            <input data-meetings-task-index="${index}" data-meetings-task-field="date" data-meetings-date maxlength="10" value="${escapeAttr(formatMeetingDateValue(row.date))}" placeholder="ДД.ММ.ГГГГ" autocomplete="off" inputmode="numeric">
+            <button class="meetings-task-calendar-button" data-meetings-task-pick-date type="button" title="Выбрать дату" aria-label="Выбрать дату">📅</button>
+            <input class="meetings-task-native-date" data-meetings-task-native-date type="date" value="${escapeAttr(ruDateToIso(row.date))}" tabindex="-1" aria-hidden="true">
+          </div>` : `<input data-meetings-task-index="${index}" data-meetings-task-field="date" maxlength="3" value="${escapeAttr(row.date || '')}" placeholder="№">`}
+          ${protocolMode ? `<input data-meetings-task-index="${index}" data-meetings-task-field="time" data-meetings-time maxlength="5" value="${escapeAttr(row.time || '')}" placeholder="ЧЧ:ММ" autocomplete="off" inputmode="numeric">` : ''}
           <label><input type="checkbox" data-meetings-task-index="${index}" data-meetings-task-field="done" ${row.done ? 'checked' : ''} ${agendaMode ? 'disabled' : ''}></label>
         </div>
       `;
@@ -867,22 +1130,6 @@ function normalizeCommitteeList(row = {}) {
   if (raw.includes('§§')) return raw.split('§§').map(value => value.trim()).filter(Boolean).concat(['']).slice(0, raw.split('§§').filter(Boolean).length || 1);
   if (raw.includes('\n')) return raw.split('\n').map(value => value.trim()).filter(Boolean).concat(['']).slice(0, raw.split('\n').filter(Boolean).length || 1);
   return [raw];
-}
-
-async function ensureMeetingGeneralCasesLoaded() {
-  if (state.generalCasesLoaded) return state.generalCases;
-  const rows = await dbApi.getGeneralCases().catch(() => []);
-  state.generalCases = Array.isArray(rows) ? rows.slice(0, 1000) : [];
-  state.generalCasesLoaded = true;
-  return state.generalCases;
-}
-
-function formatMeetingCaseOption(row = {}) {
-  return [
-    row.case_no ? `№ ПК ${row.case_no}` : '',
-    row.court_no ? `суд ${row.court_no}` : '',
-    row.claim_subject || row.category || ''
-  ].filter(Boolean).join(' · ') || `Дело ${row.id}`;
 }
 
 function syncProtocolReportState() {
@@ -975,14 +1222,12 @@ function setDocType(type) {
   if (protocol && !state.isFilling && !form?.elements.id?.value) {
     state.taskRows = [createEmptyProtocolTask()];
   }
-  if (protocol) {
-    ensurePeopleLoaded('msu_ip').then(updateProtocolCommitteeDatalist).catch(() => {});
-    ensureMeetingGeneralCasesLoaded().then(renderTaskRows).catch(() => {});
-  }
+  if (protocol) ensureProtocolCommitteesLoaded().catch(() => updateProtocolCommitteeDatalist());
   if (agenda) refreshAgendaParticipantRows(false);
   syncProtocolReportState();
   renderTaskRows();
   renderSelectedNames();
+  if (documents) renderMeetingDocuments();
 }
 
 function updateMeetingsBreadcrumb(forcedText = '') {
@@ -1099,11 +1344,11 @@ function serializeTasks() {
     const committee = committeeList.join('§§');
     const task = String(row.task || '').trim();
     const date = String(row.date || '').trim();
+    const time = String(row.time || '').trim();
     const generalCaseId = String(row.general_case_id || '').trim();
-    const priority = String(row.priority || '').trim();
     const done = row.done ? '☑' : '☐';
-    if (!committee && !task && !date && !generalCaseId && !priority) return;
-    rows.push(`${index + 1}. ${committee} | ${task} | ${date} | ${done} | ${generalCaseId} | ${priority}`);
+    if (!committee && !task && !date && !time && !generalCaseId) return;
+    rows.push(`${index + 1}. ${committee} | ${task} | ${date} | ${time} | ${done} | ${generalCaseId}`);
   });
 
   const form = document.querySelector('[data-meetings-form]');
@@ -1140,24 +1385,26 @@ function parseProtocolTasks(text) {
 
     if (parts.length >= 4) {
       const committees = parts[0].split('§§').map(value => value.trim()).filter(Boolean);
+      const parsed = parseProtocolTaskParts(parts, true);
       rows.push({
         committee: committees.join('§§'),
         committees: committees.length ? committees : [''],
-        task: parts[1],
-        date: parts[2],
-        done: parts[3].includes('☑'),
-        general_case_id: parts[4] || '',
-        priority: parts[5] || ''
+        task: parsed.task,
+        date: parsed.date,
+        time: parsed.time,
+        done: parsed.done,
+        general_case_id: parsed.general_case_id
       });
     } else {
+      const parsed = parseProtocolTaskParts(parts, false);
       rows.push({
         committee: '',
         committees: [''],
-        task: parts[0] || '',
-        date: parts[1] || '',
-        done: (parts[2] || '').includes('☑'),
-        general_case_id: parts[3] || '',
-        priority: parts[4] || ''
+        task: parsed.task,
+        date: parsed.date,
+        time: parsed.time,
+        done: parsed.done,
+        general_case_id: parsed.general_case_id
       });
     }
   });
@@ -1165,54 +1412,155 @@ function parseProtocolTasks(text) {
   return rows.length ? rows : [createEmptyProtocolTask()];
 }
 
+function isProtocolDoneToken(value = '') {
+  const text = String(value || '');
+  return text.includes('☑') || text.includes('☐');
+}
+
+function parseProtocolTaskParts(parts = [], hasCommittee = true) {
+  const offset = hasCommittee ? 1 : 0;
+  const task = parts[offset] || '';
+  const date = parts[offset + 1] || '';
+  const maybeTime = parts[offset + 2] || '';
+  const maybeDone = parts[offset + 3] || '';
+
+  if (isProtocolDoneToken(maybeTime)) {
+    return {
+      task,
+      date,
+      time: '',
+      done: maybeTime.includes('☑'),
+      general_case_id: parts[offset + 3] || ''
+    };
+  }
+
+  return {
+    task,
+    date,
+    time: maybeTime,
+    done: maybeDone.includes('☑'),
+    general_case_id: parts[offset + 4] || ''
+  };
+}
+
 async function transferUncheckedTasksToCalendar(meetingId, meetingData) {
   let count = 0;
   const existingTasks = await dbApi.getCalendarTasks({}).catch(() => []);
-  for (const row of state.taskRows) {
-    const taskText = String(row.task || '').trim();
-    if (!taskText || row.done) continue;
-    const date = ruDateToIso(row.date);
-    if (!date) continue;
-    const committees = normalizeCommitteeList(row).filter(Boolean);
-    const priority = String(row.priority || '').trim();
-    const generalCaseId = Number(row.general_case_id || 0) || null;
-    const assignment = [
-      taskText,
-      committees.length ? `Кому: ${committees.join(', ')}` : '',
-      priority ? `Приоритет: ${priority}` : '',
-      meetingData.title ? `Совещание: ${meetingData.title}` : ''
-    ].filter(Boolean).join('\n');
-    const duplicate = existingTasks.find(task =>
-      Number(task.meeting_id || 0) === Number(meetingId || 0) &&
-      String(task.date_str || task.date || '') === date &&
-      normalizeText(task.assignment || '') === normalizeText(assignment)
-    );
-    if (duplicate) continue;
+  const generatedTasks = existingTasks
+    .filter(task => isGeneratedMeetingAssignmentTask(task, meetingId))
+    .sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+  const tasksByProtocolIndex = new Map();
+  generatedTasks.forEach((task, fallbackIndex) => {
+    const protocolIndex = getMeetingAssignmentProtocolIndex(task, fallbackIndex);
+    if (!tasksByProtocolIndex.has(protocolIndex)) tasksByProtocolIndex.set(protocolIndex, []);
+    tasksByProtocolIndex.get(protocolIndex).push(task);
+  });
+  const payloads = state.taskRows
+    .map((row, index) => buildMeetingCalendarTaskPayload(row, meetingId, meetingData, index))
+    .filter(Boolean);
+  const usedTaskIds = new Set();
+  const tasksToDelete = new Map();
 
+  for (const [index, payload] of payloads.entries()) {
+    const protocolIndex = getMeetingAssignmentProtocolIndex(payload, index);
+    const candidates = tasksByProtocolIndex.get(protocolIndex) || [];
+    const existing = candidates.shift() || null;
+    if (existing?.id) usedTaskIds.add(Number(existing.id));
+    candidates.forEach(task => {
+      if (task?.id) tasksToDelete.set(Number(task.id), task);
+    });
     try {
-      await dbApi.createCalendarTask({
-        date,
-        user: getCurrentUserName(),
-        type: 'поручение',
-        desc: `Срок исполнения поручения из совещания: ${taskText}`,
-        time: meetingData.time_val || '',
-        court: '',
-        subject: meetingData.title || '',
-        assignment,
-        note_text: [
-          committees.length ? `Ответственные: ${committees.join(', ')}` : '',
-          priority ? `Приоритет: ${priority}` : ''
-        ].filter(Boolean).join('\n'),
-        meeting_id: meetingId,
-        general_case_id: generalCaseId,
-        done: 0
-      });
+      if (existing?.id) {
+        await dbApi.updateCalendarTask(existing.id, payload);
+      } else {
+        const created = await dbApi.createCalendarTask(payload);
+        if (created?.id) usedTaskIds.add(Number(created.id));
+      }
       count += 1;
     } catch (error) {
       console.warn('meeting calendar sync error', error);
     }
   }
+
+  generatedTasks.forEach(task => {
+    if (task?.id && !usedTaskIds.has(Number(task.id))) tasksToDelete.set(Number(task.id), task);
+  });
+
+  for (const task of tasksToDelete.values()) {
+    try {
+      await dbApi.deleteCalendarTask(task.id);
+    } catch (error) {
+      console.warn('meeting calendar cleanup error', error);
+    }
+  }
+
   return count;
+}
+
+function buildMeetingCalendarTaskPayload(row, meetingId, meetingData, taskIndex = 0) {
+  const taskText = String(row.task || '').trim();
+  if (!taskText) return null;
+  const date = ruDateToIso(row.date);
+  if (!date) return null;
+  const taskTime = String(row.time || '').trim() || meetingData.time_val || '';
+  const committees = normalizeCommitteeList(row).filter(Boolean);
+  const generalCaseId = Number(row.general_case_id || 0) || null;
+  const assignment = [
+    taskText,
+    committees.length ? `Кому: ${committees.join(', ')}` : '',
+    meetingData.title ? `Совещание: ${meetingData.title}` : ''
+  ].filter(Boolean).join('\n');
+
+  return {
+    date,
+    user: getCurrentUserName(),
+    type: MEETING_ASSIGNMENT_CALENDAR_TYPE,
+    desc: `Срок исполнения поручения из совещания: ${taskText}`,
+    time: taskTime,
+    court: '',
+    subject: meetingData.title || '',
+    assignment,
+    note_text: [
+      committees.length ? `Ответственные: ${committees.join(', ')}` : ''
+    ].filter(Boolean).join('\n'),
+    metadata_json: JSON.stringify({
+      source: 'meeting_protocol_task',
+      meeting_id: Number(meetingId || 0),
+      meeting_task_index: Number(taskIndex || 0),
+      task_text: taskText,
+      task_time: taskTime,
+      committee: committees.join('§§')
+    }),
+    meeting_id: meetingId,
+    general_case_id: generalCaseId,
+    done: row.done ? 1 : 0
+  };
+}
+
+function isGeneratedMeetingAssignmentTask(task, meetingId) {
+  if (Number(task?.meeting_id || 0) !== Number(meetingId || 0)) return false;
+  const metadata = parseCalendarTaskMetadata(task);
+  const protocolIndex = Number(metadata.meeting_task_index ?? metadata.protocol_task_index ?? -1);
+  const hasProtocolIndex = Number.isInteger(protocolIndex) && protocolIndex >= 0;
+  if (metadata.source === 'meeting_protocol_task' || (hasProtocolIndex && Number(metadata.meeting_id || 0) === Number(meetingId || 0))) return true;
+  const type = String(task?.task_type || task?.type || '');
+  return (type === MEETING_ASSIGNMENT_CALENDAR_TYPE || type === 'поручение')
+    && normalizeText(task?.description || task?.desc || '').startsWith(normalizeText('Срок исполнения поручения из совещания'));
+}
+
+function parseCalendarTaskMetadata(task = {}) {
+  try {
+    const parsed = JSON.parse(task.metadata_json || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getMeetingAssignmentProtocolIndex(task = {}, fallbackIndex = -1) {
+  const metadata = parseCalendarTaskMetadata(task);
+  const protocolIndex = Number(metadata.meeting_task_index ?? metadata.protocol_task_index ?? -1);
+  return Number.isInteger(protocolIndex) && protocolIndex >= 0 ? protocolIndex : fallbackIndex;
 }
 
 async function deleteSelected() {
@@ -1309,20 +1657,43 @@ function extractCommitteeDirection(position) {
   return '';
 }
 
+async function ensureProtocolCommitteesLoaded() {
+  if (!state.committeeOptionsLoaded) {
+    const rows = await dbApi.getOptions(MEETING_ASSIGNMENT_COMMITTEE_CATEGORY).catch(() => []);
+    state.committeeOptions = [...new Set((Array.isArray(rows) ? rows : [])
+      .map(value => String(value || '').trim())
+      .filter(Boolean))];
+    state.committeeOptionsLoaded = true;
+  }
+
+  if (!state.committeeOptions.length && !state.peopleLoaded.msu_ip) {
+    await ensurePeopleLoaded('msu_ip').catch(() => {});
+  }
+
+  updateProtocolCommitteeDatalist();
+  return state.committeeOptions;
+}
+
 function updateProtocolCommitteeDatalist() {
   const list = document.querySelector('#meetingsCommitteesList');
   if (!list) return;
 
   const values = new Set();
-  for (const person of state.people.msu_ip || []) {
-    const direction = extractCommitteeDirection(person.position || '');
-    if (!direction) continue;
-    const fio = toSurnameInitials(person.full_name || '');
-    values.add(fio ? `${direction} (${fio})` : direction);
+  for (const value of state.committeeOptions || []) {
+    values.add(value);
   }
 
   if (!values.size) {
-    ['по делам молодежи', 'по жилищно-коммунальному хозяйству', 'по дорожному хозяйству и транспорту', 'по образованию', 'по социальным вопросам'].forEach(v => values.add(v));
+    for (const person of state.people.msu_ip || []) {
+      const direction = extractCommitteeDirection(person.position || '');
+      if (!direction) continue;
+      const fio = toSurnameInitials(person.full_name || '');
+      values.add(fio ? `${direction} (${fio})` : direction);
+    }
+  }
+
+  if (!values.size) {
+    FALLBACK_PROTOCOL_COMMITTEES.forEach(value => values.add(value));
   }
 
   list.innerHTML = [...values].sort((a, b) => a.localeCompare(b, 'ru')).map(value => `<option value="${escapeAttr(value)}"></option>`).join('');
@@ -1398,6 +1769,7 @@ function renderPersonNode(category, person, hierarchy, level) {
         <label class="meetings-person-label">
           <input type="checkbox" data-meetings-person-check data-category="${category}" data-name="${escapeAttr(person.full_name)}" ${checked ? 'checked' : ''}>
           <span>${escapeHtml(person.full_name)}${person.position ? ` <em>— ${escapeHtml(person.position)}</em>` : ''}</span>
+          <i class="meetings-person-checkmark" aria-hidden="true">✓</i>
         </label>
       </div>
       ${children.length && expanded ? `<div class="meetings-person-children">${children.map(child => renderPersonNode(category, child, hierarchy, level + 1)).join('')}</div>` : ''}
@@ -2160,7 +2532,7 @@ function exportProtocolDoc(data) {
   const protocolInvited = sortPeopleAlphabetically(getPersonRecordsByNames('invited_ip', splitLines(data.invited_participants))).map(person => ({ ...person, source: 'invited' }));
   const protocolParticipants = protocolLocal.concat(protocolInvited);
   const sourceRows = getAgendaSpeakerRows(protocolLocal, protocolInvited, { onlyAgendaParticipantRows: true });
-  const tasks = state.taskRows.filter(row => !looksLikeAgendaParticipantRow(row) && (row.task || row.committee || row.date || normalizeCommitteeList(row).some(Boolean)));
+  const tasks = state.taskRows.filter(row => !looksLikeAgendaParticipantRow(row) && (row.task || row.committee || row.date || row.time || normalizeCommitteeList(row).some(Boolean)));
   const formReportEnabled = Number(data.protocol_report_enabled) === 1 || data.protocol_report_enabled === true;
   const reportTextBase = String(data.protocol_report_text || DEFAULTS.protocol_report_text).trim();
   const reportDate = String(data.protocol_report_date || '').trim();
@@ -2175,7 +2547,8 @@ function exportProtocolDoc(data) {
   const taskText = tasks.map((task, index) => {
     const committees = normalizeCommitteeList(task).map(value => value.trim()).filter(Boolean);
     const committeePrefix = formatProtocolCommitteeAssignment(committees, task);
-    const due = task.date ? ` в срок до ${task.date}` : '';
+    const taskTime = String(task.time || '').trim();
+    const due = task.date ? ` в срок до ${task.date}${taskTime ? ` в ${taskTime}` : ''}` : (taskTime ? ` к ${taskTime}` : '');
     const taskBody = String(task.task || '').trim();
     let fullText = '';
 
@@ -3111,9 +3484,65 @@ function typography(value) {
 }
 
 function ruDateToIso(value) {
-  const [day, month, year] = String(value || '').split('.').map(Number);
-  if (!day || !month || !year) return '';
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const text = String(value || '').trim();
+  const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    if (!isValidCalendarDate(isoMatch[1], isoMatch[2], isoMatch[3])) return '';
+    return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}-${String(isoMatch[3]).padStart(2, '0')}`;
+  }
+
+  const match = text.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (!match || !isValidCalendarDate(match[3], match[2], match[1])) return '';
+  return `${match[3]}-${String(match[2]).padStart(2, '0')}-${String(match[1]).padStart(2, '0')}`;
+}
+
+function isoToRuDate(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match || !isValidCalendarDate(match[1], match[2], match[3])) return '';
+  return `${String(match[3]).padStart(2, '0')}.${String(match[2]).padStart(2, '0')}.${match[1]}`;
+}
+
+function formatMeetingDateValue(value) {
+  const text = String(value || '').trim();
+  const ruMatch = text.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (ruMatch) return `${String(ruMatch[1]).padStart(2, '0')}.${String(ruMatch[2]).padStart(2, '0')}.${ruMatch[3]}`;
+  return isoToRuDate(text) || text;
+}
+
+function isValidCalendarDate(year, month, day) {
+  const date = new Date(Number(year), Number(month) - 1, Number(day));
+  return date.getFullYear() === Number(year)
+    && date.getMonth() === Number(month) - 1
+    && date.getDate() === Number(day);
+}
+
+function openMeetingTaskDatePicker(button) {
+  const wrapper = button?.closest('[data-meetings-task-date]');
+  const dateInput = wrapper?.querySelector('[data-meetings-task-field="date"]');
+  const nativeInput = wrapper?.querySelector('[data-meetings-task-native-date]');
+  if (!(dateInput instanceof HTMLInputElement) || !(nativeInput instanceof HTMLInputElement)) return;
+
+  nativeInput.value = ruDateToIso(dateInput.value) || todayIsoDate();
+  try {
+    if (typeof nativeInput.showPicker === 'function') nativeInput.showPicker();
+    else nativeInput.click();
+  } catch {
+    nativeInput.focus();
+    nativeInput.click();
+  }
+}
+
+function syncMeetingTaskNativeDate(dateInput) {
+  const wrapper = dateInput?.closest('[data-meetings-task-date]');
+  const nativeInput = wrapper?.querySelector('[data-meetings-task-native-date]');
+  if (!(nativeInput instanceof HTMLInputElement)) return;
+  nativeInput.value = ruDateToIso(dateInput.value);
+}
+
+function todayIsoDate() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function formatToday() {

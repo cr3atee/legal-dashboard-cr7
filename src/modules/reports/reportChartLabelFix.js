@@ -17,6 +17,7 @@ export function initReportChartLabelFix() {
       const valueText = String(value.textContent || '').trim();
       if (!categoryText || !valueText) return;
 
+      bar.dataset.chartValue = valueText;
       label.textContent = `${categoryText} — ${valueText}`;
       value.remove();
       bar.dataset.labelValueMerged = '1';

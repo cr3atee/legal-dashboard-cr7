@@ -12,6 +12,13 @@ const MAX_CASE_DOCUMENT_BYTES = 100 * 1024 * 1024;
 const MAX_CASE_DOCUMENT_BODY_BYTES = Math.ceil(MAX_CASE_DOCUMENT_BYTES * 4 / 3) + 2 * 1024 * 1024;
 const MAX_REPORT_DOCUMENT_BYTES = 100 * 1024 * 1024;
 const MAX_REPORT_DOCUMENT_BODY_BYTES = Math.ceil(MAX_REPORT_DOCUMENT_BYTES * 4 / 3) + 2 * 1024 * 1024;
+const MAX_MEETING_DOCUMENT_BYTES = 100 * 1024 * 1024;
+const MAX_MEETING_DOCUMENT_BODY_BYTES = Math.ceil(MAX_MEETING_DOCUMENT_BYTES * 4 / 3) + 2 * 1024 * 1024;
+const CALENDAR_ASSIGNMENT_TYPE = '\u043f\u043e\u0440\u0443\u0447\u0435\u043d\u0438\u0435';
+const CALENDAR_MEETING_ASSIGNMENT_TYPE = '\u043f\u043e\u0440\u0443\u0447\u0435\u043d\u0438\u0435_\u0441_\u0441\u043e\u0432\u0435\u0449\u0430\u043d\u0438\u044f';
+const CALENDAR_MEETING_TYPE = '\u0441\u043e\u0432\u0435\u0449\u0430\u043d\u0438\u0435';
+const MEETING_ASSIGNMENT_DESCRIPTION_PREFIX = '\u0421\u0440\u043e\u043a \u0438\u0441\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u044f \u043f\u043e\u0440\u0443\u0447\u0435\u043d\u0438\u044f \u0438\u0437 \u0441\u043e\u0432\u0435\u0449\u0430\u043d\u0438\u044f';
+const UNASSIGNED_CASES_RESULT_LABEL = 'Не назначенные дела';
 
 const ROLE_LEVELS = {
   PARTICIPANT: 1,
@@ -229,10 +236,12 @@ function initializeSchema(dbPath) {
 
     db.run(`CREATE TABLE IF NOT EXISTS controlled_cases (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      case_number TEXT DEFAULT '', plaintiff TEXT DEFAULT '', defendant TEXT DEFAULT '', subject TEXT DEFAULT '', representative TEXT DEFAULT '', result TEXT DEFAULT '',
+      case_number TEXT DEFAULT '', plaintiff TEXT DEFAULT '', defendant TEXT DEFAULT '', category TEXT DEFAULT '', subject TEXT DEFAULT '', subject_address TEXT DEFAULT '', representative TEXT DEFAULT '', result TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, general_case_id INTEGER,
       court_case_number TEXT DEFAULT '', court TEXT DEFAULT ''
     )`);
+    db.run(`ALTER TABLE controlled_cases ADD COLUMN category TEXT DEFAULT ''`, () => {});
+    db.run(`ALTER TABLE controlled_cases ADD COLUMN subject_address TEXT DEFAULT ''`, () => {});
     db.run(`CREATE TABLE IF NOT EXISTS court_schedule (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       session_date TEXT DEFAULT '', court TEXT DEFAULT '', time TEXT DEFAULT '', representative TEXT DEFAULT '', plaintiff TEXT DEFAULT '', defendant TEXT DEFAULT '',
@@ -285,6 +294,16 @@ function initializeSchema(dbPath) {
     db.run(`ALTER TABLE app_options ADD COLUMN system_flag INTEGER DEFAULT 0`, () => {});
     db.run(`ALTER TABLE app_options ADD COLUMN sort_order INTEGER DEFAULT 999`, () => {});
     db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_app_options_category_code ON app_options(category, code) WHERE code <> ''`, () => {});
+    db.run(`CREATE TABLE IF NOT EXISTS case_subject_options (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category_id INTEGER NOT NULL,
+      value TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 999,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(category_id, value)
+    )`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_case_subject_options_category ON case_subject_options(category_id, sort_order, value)`);
     [
       ['case_category', 'Жилищные споры'],
       ['case_category', 'Благоустройство'],
@@ -301,7 +320,12 @@ function initializeSchema(dbPath) {
       ['appeal_act_type', 'Судебный акт суда кассационной инстанции'],
       ['appeal_act_type', 'Судебный приказ'],
       ['appeal_act_type', 'Заочное решение'],
-      ['appeal_act_type', 'Определение (промежуточное)']
+      ['appeal_act_type', 'Определение (промежуточное)'],
+      ['meeting_assignment_committee', 'по делам молодежи'],
+      ['meeting_assignment_committee', 'по жилищно-коммунальному хозяйству'],
+      ['meeting_assignment_committee', 'по дорожному хозяйству и транспорту'],
+      ['meeting_assignment_committee', 'по образованию'],
+      ['meeting_assignment_committee', 'по социальным вопросам']
     ].forEach(([category, value]) => {
       db.run('INSERT OR IGNORE INTO app_options (category, value) VALUES (?, ?)', [category, value], () => {});
     });
@@ -384,6 +408,20 @@ function initializeSchema(dbPath) {
     for (const [column, type] of Object.entries(ensureCalendarColumnMigrations)) {
       db.run(`ALTER TABLE calendar_tasks ADD COLUMN "${column}" ${type}`, () => {});
     }
+    db.run(`
+      UPDATE calendar_tasks
+      SET task_type='поручение_с_совещания',
+          "type"='поручение_с_совещания'
+      WHERE COALESCE(meeting_id,0)<>0
+        AND (
+          COALESCE(task_type, "type", '')='поручение'
+          OR COALESCE("type", task_type, '')='поручение'
+        )
+        AND (
+          COALESCE(description, "desc", '') LIKE 'Срок исполнения поручения из совещания:%'
+          OR COALESCE("desc", description, '') LIKE 'Срок исполнения поручения из совещания:%'
+        )
+    `, () => {});
 
 
     const ensureScheduleColumnMigrations = {
@@ -406,6 +444,12 @@ function initializeSchema(dbPath) {
     for (const [column, type] of Object.entries(ensureScheduleColumnMigrations)) {
       db.run(`ALTER TABLE court_schedule ADD COLUMN ${column} ${type}`, () => {});
     }
+    db.run(`UPDATE court_schedule
+      SET hearing_date=session_date
+      WHERE COALESCE(is_date_row,0)=0
+        AND COALESCE(general_case_id,0)<>0
+        AND COALESCE(hearing_date,'')=''
+        AND COALESCE(session_date,'')<>''`, () => {});
 
 
 const ensureEmergencyFundColumnMigrations = {
@@ -449,6 +493,49 @@ const ensureEmergencyFundColumnMigrations = {
   updated_at: "TEXT DEFAULT ''",
   general_case_id: "INTEGER DEFAULT 0"
 };
+
+db.run(`CREATE TABLE IF NOT EXISTS emergency_fund (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kvartal TEXT DEFAULT '',
+  pk_number TEXT DEFAULT '',
+  fio TEXT DEFAULT '',
+  prosecutor TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  district TEXT DEFAULT '',
+  requirements TEXT DEFAULT '',
+  stage TEXT DEFAULT '',
+  case_number TEXT DEFAULT '',
+  judicial_act_date TEXT DEFAULT '',
+  appeal TEXT DEFAULT '',
+  claim_amount TEXT DEFAULT '',
+  collected TEXT DEFAULT '',
+  area TEXT DEFAULT '',
+  address_exec TEXT DEFAULT '',
+  sum_property_claim TEXT DEFAULT '',
+  sum_property TEXT DEFAULT '',
+  execution TEXT DEFAULT '',
+  executors TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  court TEXT DEFAULT '',
+  latitude REAL,
+  longitude REAL,
+  pk TEXT DEFAULT '',
+  case_num TEXT DEFAULT '',
+  sum_claim TEXT DEFAULT '',
+  provided_area TEXT DEFAULT '',
+  execution_quarter TEXT DEFAULT '',
+  review_ready INTEGER DEFAULT 0,
+  total_unfulfilled_sum TEXT DEFAULT '',
+  total_fulfilled_sum TEXT DEFAULT '',
+  total_unfulfilled_area TEXT DEFAULT '',
+  total_provided_area TEXT DEFAULT '',
+  execution_people_json TEXT DEFAULT '',
+  condemned_date TEXT DEFAULT '',
+  resettlement_deadline TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  general_case_id INTEGER DEFAULT 0
+)`);
 
 for (const [column, type] of Object.entries(ensureEmergencyFundColumnMigrations)) {
   db.run(`ALTER TABLE emergency_fund ADD COLUMN ${column} ${type}`, () => {});
@@ -537,6 +624,30 @@ db.run(`CREATE TABLE IF NOT EXISTS meetings (
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 )`);
+
+db.run(`CREATE TABLE IF NOT EXISTS meeting_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id INTEGER NOT NULL,
+  original_name TEXT DEFAULT '',
+  stored_name TEXT DEFAULT '',
+  file_path TEXT DEFAULT '',
+  folder_path TEXT DEFAULT '',
+  mime_type TEXT DEFAULT '',
+  size_bytes INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`);
+db.run(`CREATE INDEX IF NOT EXISTS idx_meeting_documents_meeting ON meeting_documents(meeting_id, created_at, id)`);
+db.run(`
+  INSERT INTO meeting_documents (meeting_id, original_name, stored_name, file_path, folder_path, mime_type, size_bytes, created_at, updated_at)
+  SELECT m.id, m.attachment_path, '', m.attachment_path, '', '', 0, COALESCE(m.created_at, CURRENT_TIMESTAMP), COALESCE(m.updated_at, CURRENT_TIMESTAMP)
+  FROM meetings m
+  WHERE COALESCE(m.attachment_path, '') <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM meeting_documents d
+      WHERE d.meeting_id=m.id AND d.file_path=m.attachment_path
+    )
+`, () => {});
 
 db.run(`CREATE TABLE IF NOT EXISTS meeting_participants (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -671,7 +782,11 @@ db.run(`CREATE TABLE IF NOT EXISTS meeting_participants (
 function ensureSchema(dbPath) {
   const key = pathModule.resolve(dbPath);
   if (!schemaInitialization.has(key)) {
-    const initialization = initializeSchema(key).then(() => migrateUserSecurity(key)).catch(error => {
+    const initialization = initializeSchema(key)
+      .then(() => reportEventStore.ensureSchema(key))
+      .then(() => migrateUserSecurity(key))
+      .then(() => migrateCaseSubjectOptions(key))
+      .catch(error => {
       schemaInitialization.delete(key);
       throw error;
     });
@@ -715,6 +830,37 @@ async function migrateUserSecurity(dbPath) {
   for (const user of hashedUsers) {
     await run(dbPath, 'UPDATE users SET password=? WHERE id=?', [`__migrated_password_${user.id}__`, user.id]);
   }
+}
+
+async function migrateCaseSubjectOptions(dbPath) {
+  await run(dbPath, `CREATE TABLE IF NOT EXISTS case_subject_options (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_id INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 999,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(category_id, value)
+  )`);
+  await run(dbPath, `CREATE INDEX IF NOT EXISTS idx_case_subject_options_category ON case_subject_options(category_id, sort_order, value)`);
+  await run(dbPath, `
+    INSERT OR IGNORE INTO case_subject_options (category_id, value, sort_order, created_at, updated_at)
+    SELECT category_option.id, subject_value, 999, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT TRIM(COALESCE(category, '')) AS case_category, TRIM(COALESCE(claim_subject, '')) AS subject_value
+      FROM general_cases
+      UNION
+      SELECT TRIM(COALESCE(category, '')) AS case_category, TRIM(COALESCE(claim_subject, '')) AS subject_value
+      FROM general_cases_archive
+      UNION
+      SELECT TRIM(COALESCE(category, '')) AS case_category, TRIM(COALESCE(subject, '')) AS subject_value
+      FROM controlled_cases
+    ) source
+    JOIN app_options category_option
+      ON category_option.category='case_category'
+     AND TRIM(category_option.value)=source.case_category
+    WHERE source.case_category<>'' AND source.subject_value<>''
+  `).catch(() => {});
 }
 
 function sendJson(res, statusCode, data) {
@@ -999,8 +1145,16 @@ async function listDictionaryOptions(dbPath) {
   const options = await all(dbPath, `
     SELECT id, category, value, COALESCE(code, '') AS code, COALESCE(system_flag, 0) AS system_flag, COALESCE(sort_order, 999) AS sort_order
     FROM app_options
+    WHERE category<>'claim_subject'
     ORDER BY category, sort_order, value, id
   `, []);
+  const caseSubjects = await all(dbPath, `
+    SELECT subject.id, subject.category_id AS parent_id, category.value AS parent_value,
+           subject.value, COALESCE(subject.sort_order, 999) AS sort_order
+    FROM case_subject_options subject
+    JOIN app_options category ON category.id=subject.category_id AND category.category='case_category'
+    ORDER BY category.value, subject.sort_order, subject.value, subject.id
+  `, []).catch(() => []);
   const meetingParticipants = await all(dbPath, `
     SELECT id, category, full_name AS value, position, leadership, is_leadership, sort_order
     FROM meeting_participants
@@ -1009,6 +1163,15 @@ async function listDictionaryOptions(dbPath) {
   `, []).catch(() => []);
   return options
     .map(row => ({ id: String(row.id), category: row.category, value: row.value, code: row.code || '', system_flag: Number(row.system_flag || 0), sort_order: row.sort_order ?? 999 }))
+    .concat(caseSubjects.map(row => ({
+      id: `case_subject:${row.id}`,
+      category: 'claim_subject',
+      value: row.value,
+      parent_id: String(row.parent_id || ''),
+      parent_value: row.parent_value || '',
+      sort_order: row.sort_order ?? 999,
+      source: 'case_subject_options'
+    })))
     .concat(meetingParticipants.map(row => ({
       id: `meeting:${row.id}`,
       category: row.category,
@@ -1029,11 +1192,22 @@ function parseAdminDictionaryId(value) {
   const raw = String(value || '').trim();
   if (!raw) return { type: 'option', id: 0 };
   if (raw.startsWith('meeting:')) return { type: 'meeting', id: Number(raw.slice('meeting:'.length) || 0) };
+  if (raw.startsWith('case_subject:')) return { type: 'case_subject', id: Number(raw.slice('case_subject:'.length) || 0) };
   return { type: 'option', id: Number(raw || 0) };
 }
 
 function normalizeDictionaryOptionValue(value) {
   return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
+}
+
+async function findCaseCategoryOptionByValue(dbPath, value) {
+  const text = String(value || '').trim().replace(/\s+/g, ' ');
+  if (!text) return null;
+  const exact = await get(dbPath, "SELECT id, value FROM app_options WHERE category='case_category' AND value=? LIMIT 1", [text]);
+  if (exact) return exact;
+  const normalized = normalizeDictionaryOptionValue(text);
+  const rows = await all(dbPath, "SELECT id, value FROM app_options WHERE category='case_category'", []).catch(() => []);
+  return rows.find(row => normalizeDictionaryOptionValue(row.value) === normalized) || null;
 }
 
 function makeDictionaryOptionCode(category, value) {
@@ -1059,6 +1233,37 @@ async function getMeetingParticipantDictionaryRow(dbPath, id) {
   } : null;
 }
 
+async function getCaseSubjectDictionaryRow(dbPath, id) {
+  const row = await get(dbPath, `
+    SELECT subject.id, subject.category_id AS parent_id, category.value AS parent_value,
+           subject.value, COALESCE(subject.sort_order, 999) AS sort_order
+    FROM case_subject_options subject
+    JOIN app_options category ON category.id=subject.category_id AND category.category='case_category'
+    WHERE subject.id=?
+  `, [id]);
+  return row ? {
+    id: `case_subject:${row.id}`,
+    category: 'claim_subject',
+    value: row.value,
+    parent_id: String(row.parent_id || ''),
+    parent_value: row.parent_value || '',
+    sort_order: row.sort_order ?? 999,
+    source: 'case_subject_options'
+  } : null;
+}
+
+async function resolveCaseSubjectCategoryId(dbPath, body = {}) {
+  const parentId = Number(body.parent_id || body.parentId || body.category_id || 0);
+  if (parentId) {
+    const row = await get(dbPath, "SELECT id FROM app_options WHERE id=? AND category='case_category'", [parentId]);
+    return Number(row?.id || 0);
+  }
+  const parentValue = String(body.parent_value || body.parentValue || body.case_category || '').trim().replace(/\s+/g, ' ');
+  if (!parentValue) return 0;
+  const row = await findCaseCategoryOptionByValue(dbPath, parentValue);
+  return Number(row?.id || 0);
+}
+
 async function isMeetingParticipantValueUsed(dbPath, category, value) {
   const column = category === 'invited_ip' ? 'invited_participants' : 'participants';
   const row = await get(dbPath, `
@@ -1071,8 +1276,30 @@ async function isMeetingParticipantValueUsed(dbPath, category, value) {
 }
 
 async function isOptionValueUsed(dbPath, category, value) {
+  if (category === 'case_category') {
+    const subject = await get(dbPath, `
+      SELECT 1 AS used
+      FROM case_subject_options subject
+      JOIN app_options category_option ON category_option.id=subject.category_id
+      WHERE category_option.category='case_category' AND category_option.value=?
+      LIMIT 1
+    `, [value]).catch(() => null);
+    if (subject?.used) return true;
+  }
+
+  if (category === 'meeting_assignment_committee') {
+    const row = await get(dbPath, `
+      SELECT 1 AS used
+      FROM meetings
+      WHERE instr(COALESCE(protocol, ''), ?) > 0
+      LIMIT 1
+    `, [value]).catch(() => null);
+    if (row?.used) return true;
+  }
+
   const checks = [
     ['general_cases', 'category', ['case_category']],
+    ['controlled_cases', 'category', ['case_category']],
     ['general_cases', 'court', ['court']],
     ['general_cases', 'judge', ['judge']],
     ['general_cases', 'executor', ['representatives']],
@@ -1091,6 +1318,25 @@ async function isOptionValueUsed(dbPath, category, value) {
 
   for (const [table, column] of checks) {
     const row = await get(dbPath, `SELECT 1 AS used FROM ${table} WHERE COALESCE(${column}, '')=? LIMIT 1`, [value]).catch(() => null);
+    if (row?.used) return true;
+  }
+  return false;
+}
+
+async function isCaseSubjectValueUsed(dbPath, categoryValue, subjectValue) {
+  const category = String(categoryValue || '').trim();
+  const subject = String(subjectValue || '').trim();
+  if (!category || !subject) return false;
+  const checks = [
+    ['general_cases', 'category', 'claim_subject'],
+    ['controlled_cases', 'category', 'subject']
+  ];
+  for (const [table, categoryColumn, subjectColumn] of checks) {
+    const row = await get(
+      dbPath,
+      `SELECT 1 AS used FROM ${table} WHERE TRIM(COALESCE(${categoryColumn}, ''))=? AND TRIM(COALESCE(${subjectColumn}, ''))=? LIMIT 1`,
+      [category, subject]
+    ).catch(() => null);
     if (row?.used) return true;
   }
   return false;
@@ -1152,6 +1398,15 @@ const REPORT_DOCUMENT_MIME = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 };
 
+const MEETING_DOCUMENT_MIME = {
+  ...REPORT_DOCUMENT_MIME,
+  '.txt': 'text/plain',
+  '.rtf': 'application/rtf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg'
+};
+
 function caseDocumentsDir(dbPath) {
   return pathModule.join(pathModule.dirname(dbPath), 'uploads', 'general-cases');
 }
@@ -1160,10 +1415,23 @@ function reportDocumentsDir(dbPath) {
   return pathModule.join(pathModule.dirname(dbPath), 'uploads', 'reports');
 }
 
+function meetingDocumentsRoot(dbPath) {
+  return pathModule.join(pathModule.dirname(dbPath), 'uploads', 'meetings');
+}
+
 function sanitizeUploadedFileName(value) {
   const original = pathModule.basename(String(value || 'document'));
   const clean = original.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim();
   return clean || 'document';
+}
+
+function sanitizeFolderSegment(value, fallback = 'Без названия', maxLength = 90) {
+  const clean = String(value || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  return (clean || fallback).slice(0, maxLength).trim() || fallback;
 }
 
 function isPathInside(parent, candidate) {
@@ -1217,7 +1485,7 @@ function toReportDate(value = '') {
     return Number.isNaN(date.getTime()) ? null : date;
   }
 
-  match = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})/);
+  match = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})/);
   if (match) {
     const year = Number(match[3].length === 2 ? `20${match[3]}` : match[3]);
     const date = new Date(year, Number(match[2]) - 1, Number(match[1]));
@@ -1237,6 +1505,77 @@ function formatReportDate(value = '') {
 function toReportIsoDate(value = '') {
   const date = toReportDate(value);
   return date ? `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` : '';
+}
+
+function meetingDateOrderSql(column = 'date_val') {
+  return `CASE
+    WHEN COALESCE(${column}, '') GLOB '??.??.????' THEN substr(${column}, 7, 4) || '-' || substr(${column}, 4, 2) || '-' || substr(${column}, 1, 2)
+    WHEN COALESCE(${column}, '') GLOB '????-??-??' THEN substr(${column}, 1, 10)
+    ELSE COALESCE(${column}, '')
+  END`;
+}
+
+function makeMeetingDocumentsFolderName(meeting = {}) {
+  const date = sanitizeFolderSegment(formatReportDate(meeting.date_val) || 'Без даты', 'Без даты', 20);
+  const title = sanitizeFolderSegment(meeting.title || 'Без предмета', 'Без предмета', 100);
+  const id = Number(meeting.id || 0) || 'new';
+  return sanitizeFolderSegment(`${date} - ${title} - ID ${id}`, `Совещание ID ${id}`, 160);
+}
+
+async function ensureMeetingDocumentsFolder(dbPath, meeting = {}) {
+  const meetingId = Number(meeting.id || 0);
+  if (!meetingId) throw new Error('meeting_id_required');
+  const root = meetingDocumentsRoot(dbPath);
+
+  const existing = await get(dbPath, `
+    SELECT folder_path
+    FROM meeting_documents
+    WHERE meeting_id=? AND COALESCE(folder_path, '') <> ''
+    ORDER BY id
+    LIMIT 1
+  `, [meetingId]).catch(() => null);
+
+  if (existing?.folder_path && isPathInside(root, existing.folder_path)) {
+    fs.mkdirSync(existing.folder_path, { recursive: true });
+    return existing.folder_path;
+  }
+
+  fs.mkdirSync(root, { recursive: true });
+  const folderPath = pathModule.join(root, makeMeetingDocumentsFolderName(meeting));
+  if (!isPathInside(root, folderPath)) throw new Error('invalid_meeting_documents_folder');
+  fs.mkdirSync(folderPath, { recursive: true });
+  return folderPath;
+}
+
+function serializeMeetingDocument(row = {}) {
+  let fileExists = false;
+  try {
+    fileExists = Boolean(row.file_path && fs.statSync(row.file_path).isFile());
+  } catch {}
+
+  return {
+    id: row.id,
+    meeting_id: row.meeting_id,
+    original_name: sanitizeUploadedFileName(row.original_name || row.stored_name || row.file_path || 'Документ'),
+    stored_name: row.stored_name || '',
+    file_path: row.file_path || '',
+    folder_path: row.folder_path || '',
+    mime_type: row.mime_type || '',
+    size_bytes: Number(row.size_bytes || 0),
+    created_at: row.created_at || '',
+    updated_at: row.updated_at || '',
+    file_exists: fileExists ? 1 : 0
+  };
+}
+
+async function listMeetingDocuments(dbPath, meetingId) {
+  const rows = await all(dbPath, `
+    SELECT *
+    FROM meeting_documents
+    WHERE meeting_id=?
+    ORDER BY created_at DESC, id DESC
+  `, [Number(meetingId || 0)]);
+  return rows.map(serializeMeetingDocument);
 }
 
 function isReportDateInMonth(value, year, monthIndex) {
@@ -1268,6 +1607,82 @@ function getQuarterMonthIndexes(quarter) {
   const value = Math.min(4, Math.max(1, Number(quarter) || 1));
   const start = (value - 1) * 3;
   return [start, start + 1, start + 2];
+}
+
+function buildReportDisputeResultRows(rows = []) {
+  const map = new Map();
+  for (const row of rows) {
+    const result = normalizeDisputeResultLabel(row.review_result);
+    const item = map.get(result) || { result, count: 0 };
+    item.count += 1;
+    map.set(result, item);
+  }
+  const total = rows.length || 1;
+  return [...map.values()].map(row => ({ ...row, share: row.count / total * 100 }))
+    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.result || '').localeCompare(String(b.result || ''), 'ru'));
+}
+
+function normalizeDisputeResultLabel(value) {
+  const text = String(value || '').trim();
+  if (!text) return UNASSIGNED_CASES_RESULT_LABEL;
+  return text.toLocaleLowerCase('ru-RU') === 'результат не указан'
+    ? UNASSIGNED_CASES_RESULT_LABEL
+    : text;
+}
+
+function isReportDateInQuarter(value, year, quarter) {
+  return getQuarterMonthIndexes(quarter)
+    .some(monthIndex => isReportDateInMonth(value, year, monthIndex));
+}
+
+function buildReportCategoryRows(rows = []) {
+  const map = new Map();
+  for (const row of rows) {
+    const category = String(row.category || 'Без категории').trim() || 'Без категории';
+    const item = map.get(category) || { category, count: 0 };
+    item.count += 1;
+    map.set(category, item);
+  }
+  const total = rows.length || 1;
+  return [...map.values()].map(row => ({ ...row, share: row.count / total * 100 }))
+    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.category || '').localeCompare(String(b.category || ''), 'ru'));
+}
+
+function buildReportCategorySubjectRows(rows = []) {
+  const map = new Map();
+  for (const row of rows) {
+    const category = String(row.category || 'Без категории').trim() || 'Без категории';
+    const subject = String(row.claim_subject || row.subject || 'Без предмета').trim() || 'Без предмета';
+    const key = `${category}\u0000${subject}`;
+    const item = map.get(key) || { category, subject, count: 0 };
+    item.count += 1;
+    map.set(key, item);
+  }
+  const total = rows.length || 1;
+  return [...map.values()].map(row => ({ ...row, share: row.count / total * 100 }))
+    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0)
+      || String(a.category || '').localeCompare(String(b.category || ''), 'ru')
+      || String(a.subject || '').localeCompare(String(b.subject || ''), 'ru'));
+}
+
+function buildReportExecutorRows(quarterRows = [], ytdRows = []) {
+  const map = new Map();
+  const add = (row, field) => {
+    const executor = String(row.executor || 'Не указан').trim() || 'Не указан';
+    const key = executor.toLocaleLowerCase('ru-RU');
+    if (!map.has(key)) {
+      map.set(key, { executor, categories: new Set(), quarter_count: 0, ytd_count: 0 });
+    }
+    const item = map.get(key);
+    item[field] += 1;
+    if (field === 'quarter_count' && row.category) item.categories.add(row.category);
+  };
+  ytdRows.forEach(row => add(row, 'ytd_count'));
+  quarterRows.forEach(row => add(row, 'quarter_count'));
+  return [...map.values()]
+    .map(row => ({ ...row, categories: [...row.categories].sort((a, b) => a.localeCompare(b, 'ru')) }))
+    .sort((a, b) => Number(b.quarter_count || 0) - Number(a.quarter_count || 0)
+      || String(a.executor || '').localeCompare(String(b.executor || ''), 'ru'));
 }
 
 function normalizeReportYear(value, fallbackDate = new Date()) {
@@ -1368,11 +1783,13 @@ async function getReportScope(dbPath, session, source = {}) {
       available_users: [],
       selected_users: currentUser.full_name ? [currentUser] : [],
       selected_user_ids: currentUser.id ? [currentUser.id] : [],
-      selected_names: currentUser.full_name ? [currentUser.full_name] : []
+      selected_names: currentUser.full_name ? [currentUser.full_name] : [],
+      all_users: false
     };
   }
 
   const rawUserIds = source.user_ids ?? source.user_id ?? '';
+  const hasExplicitUserScope = String(rawUserIds || '').trim() !== '';
   const allRequested = String(rawUserIds || '').trim().toLowerCase() === 'all'
     || String(source.scope || '').trim().toLowerCase() === 'all'
     || String(source.all || '') === '1';
@@ -1400,7 +1817,8 @@ async function getReportScope(dbPath, session, source = {}) {
     available_users: allUsers,
     selected_users: selectedUsers,
     selected_user_ids: selectedUsers.map(user => Number(user.id)).filter(Boolean),
-    selected_names: selectedUsers.map(user => user.full_name).filter(Boolean)
+    selected_names: selectedUsers.map(user => user.full_name).filter(Boolean),
+    all_users: allRequested || !hasExplicitUserScope
   };
 }
 
@@ -1462,7 +1880,8 @@ async function buildReportsSummary(dbPath, scope, year, quarter, reportDate = ne
   const now = toReportDate(reportDate) || new Date();
   const thisYear = now.getFullYear();
   const thisMonth = now.getMonth();
-  const ownerFilter = row => isOwnedByReportScope(row, scope, ['executor', 'representative', 'user_name', 'user', 'delegated_to', 'case_executor']);
+  const ownerFilter = row => scope.all_users
+    || isOwnedByReportScope(row, scope, ['executor', 'representative', 'user_name', 'user', 'delegated_to', 'case_executor']);
 
   const generalRows = (await all(dbPath, 'SELECT * FROM general_cases ORDER BY id DESC LIMIT 10000', []).catch(() => []))
     .filter(row => ownerFilter(row));
@@ -1487,6 +1906,17 @@ async function buildReportsSummary(dbPath, scope, year, quarter, reportDate = ne
       dynamics_percent: previous ? Math.round(((current - previous) / previous) * 100) : null
     };
   });
+  const quarterCaseRows = generalRows.filter(row => getQuarterMonthIndexes(quarter)
+    .some(monthIndex => isReportDateInMonth(row.registration_date || row.created_at, year, monthIndex)));
+  const ytdCaseRows = generalRows.filter(row => {
+    const date = toReportDate(row.registration_date || row.created_at);
+    return Boolean(date && date.getFullYear() === year && date.getMonth() <= getQuarterMonthIndexes(quarter)[2]);
+  });
+  const previousQuarterCaseRows = generalRows.filter(row => isReportDateInQuarter(row.registration_date || row.created_at, year - 1, quarter));
+  const categoryRows = buildReportCategoryRows(quarterCaseRows);
+  const categorySubjectRows = buildReportCategorySubjectRows(quarterCaseRows);
+  const disputeResultRows = buildReportDisputeResultRows(quarterCaseRows);
+  const executorReportRows = buildReportExecutorRows(quarterCaseRows, ytdCaseRows);
 
   const scheduleRows = (await all(dbPath, `
     SELECT s.*, g.executor AS case_executor, g.case_no, g.court_no, g.claim_subject
@@ -1497,6 +1927,8 @@ async function buildReportsSummary(dbPath, scope, year, quarter, reportDate = ne
     LIMIT 10000
   `, []).catch(() => [])).filter(row => ownerFilter(row));
   const todayHearings = scheduleRows.filter(row => isReportDateToday(row.session_date || row.hearing_date, now));
+  const quarterScheduleRows = scheduleRows.filter(row => isReportDateInQuarter(row.session_date || row.hearing_date, year, quarter));
+  const previousQuarterScheduleRows = scheduleRows.filter(row => isReportDateInQuarter(row.session_date || row.hearing_date, year - 1, quarter));
 
   const controlledSeen = new Set();
   const controlledRows = (await all(dbPath, 'SELECT * FROM controlled_cases ORDER BY id DESC LIMIT 10000', []).catch(() => []))
@@ -1576,23 +2008,71 @@ async function buildReportsSummary(dbPath, scope, year, quarter, reportDate = ne
   const employeesWithoutReport = (scope.selected_users || [])
     .filter(user => user.id && !reportUserIds.has(Number(user.id)))
     .map(user => ({ id: user.id, full_name: user.full_name }));
+  const casesDynamics = previousQuarterCaseRows.length
+    ? Math.round(((quarterCaseRows.length - previousQuarterCaseRows.length) / previousQuarterCaseRows.length) * 100)
+    : null;
+  const hearingsDynamics = previousQuarterScheduleRows.length
+    ? Math.round(((quarterScheduleRows.length - previousQuarterScheduleRows.length) / previousQuarterScheduleRows.length) * 100)
+    : null;
 
   return {
+    counters: {
+      cases: quarterCaseRows.length,
+      hearings: quarterScheduleRows.length,
+      appeals: 0
+    },
+    dynamics: {
+      cases: casesDynamics,
+      hearings: hearingsDynamics,
+      appeals: null
+    },
     metrics: {
       active_cases: activeCases.length,
       cases_this_month: casesThisMonth.length,
+      cases_received_quarter: quarterCaseRows.length,
+      cases_this_quarter: quarterCaseRows.length,
+      received_quarter: quarterCaseRows.length,
+      cases_received_ytd: ytdCaseRows.length,
+      cases_ytd: ytdCaseRows.length,
+      received_ytd: ytdCaseRows.length,
       updated_this_month: updatedThisMonth.length,
       judicial_act_cases_this_month: judicialActCases.length,
       movement_percent: activeCases.length ? Math.round((movementIds.size / activeCases.length) * 100) : 0,
       hearings_today: todayHearings.length,
+      hearings_quarter: quarterScheduleRows.length,
+      hearing_facts: quarterScheduleRows.length,
+      hearings_count: quarterScheduleRows.length,
       controlled_cases: controlledRows.length,
       calendar_tasks: taskRows.length,
       open_tasks: openTasks.length,
       overdue_tasks: overdueTasks.length,
+      appeals_total: 0,
+      appeals_count: 0,
+      prosecutor_claims: 0,
+      prosecutor_claims_count: 0,
       quarterly_reports: reportRows.length,
       employees_without_report: employeesWithoutReport.length
     },
     quarter_months: quarterMonths,
+    monthly_inflow: quarterMonths,
+    categories: categoryRows,
+    cases_by_category: categoryRows,
+    category_subject_rows: categorySubjectRows,
+    category_subjects: categorySubjectRows,
+    structure_rows: categorySubjectRows,
+    dispute_result_rows: disputeResultRows,
+    executor_report: executorReportRows,
+    department_totals: {
+      hearings: quarterScheduleRows.length,
+      appeals: 0,
+      prosecutor_claims: 0,
+      appeal_breakdown: []
+    },
+    general_totals: [
+      { label: 'Количество судебных заседаний', value: quarterScheduleRows.length, dynamics: hearingsDynamics == null ? '—' : `${hearingsDynamics > 0 ? '+' : ''}${hearingsDynamics}%` },
+      { label: 'Обжалование', value: 0, dynamics: '—', details: [] },
+      { label: 'Количество исковых заявлений, поданных прокурором', value: 0, dynamics: '—', details: [] }
+    ],
     active_cases: activeCases.slice(0, 12).map(row => ({
       id: row.id,
       case_no: row.case_no || row.court_no || '',
@@ -1870,16 +2350,75 @@ function controlledValue(data = {}, keys = [], defaultValue = '') {
 
 function normControlled(data = {}) {
   return {
-    case_number: controlledValue(data, ['case_number', 'case_num', 'case_no']),
+    case_number: normalizeControlledCaseNumberValue(controlledValue(data, ['case_number', 'case_num', 'case_no'])),
     plaintiff: controlledValue(data, ['plaintiff']),
     defendant: controlledValue(data, ['defendant']),
+    category: controlledValue(data, ['category']),
     subject: controlledValue(data, ['subject', 'claim_subject']),
+    subject_address: controlledValue(data, ['subject_address', 'claim_address']),
     representative: controlledValue(data, ['representative', 'executor']),
     result: controlledValue(data, ['result', 'history_results']),
     court_case_number: controlledValue(data, ['court_case_number', 'court_case_num', 'court_no']),
     court: controlledValue(data, ['court', 'court_name']),
-    general_case_id: controlledValue(data, ['general_case_id'], null)
+    general_case_id: controlledValue(data, ['general_case_id', 'generalCaseId'], null)
   };
+}
+
+const EXTERNAL_GENERAL_CASE_NO = 'Без № ПК';
+const NUMBER_SIGN = '№';
+
+function normalizeControlledCaseNumberValue(value) {
+  const normalized = String(value || '').trim();
+  if (!normalized) return '';
+  const lower = normalized.toLocaleLowerCase('ru-RU');
+  if (lower === NUMBER_SIGN.toLocaleLowerCase('ru-RU')) return '';
+  if (lower === EXTERNAL_GENERAL_CASE_NO.toLocaleLowerCase('ru-RU')) return '';
+  return normalized;
+}
+
+function controlledGeneralPatch(data = {}) {
+  const patch = {
+    plaintiff: data.plaintiff || '',
+    defendant: data.defendant || '',
+    category: data.category || '',
+    claim_subject: data.subject || '',
+    claim_address: data.subject_address || '',
+    executor: data.representative || '',
+    review_result: data.result || '',
+    court_no: data.court_case_number || '',
+    court: data.court || '',
+    control_flag: 1
+  };
+  const caseNo = normalizeControlledCaseNumberValue(data.case_number);
+  if (caseNo) patch.case_no = caseNo;
+  return patch;
+}
+
+async function updateGeneralCaseFromControlledConnection(db, generalCaseId, data = {}) {
+  const id = Number(generalCaseId || 0);
+  if (!id) return null;
+  const patch = controlledGeneralPatch(data);
+  const fields = [
+    ['plaintiff', patch.plaintiff],
+    ['defendant', patch.defendant],
+    ['category', patch.category],
+    ['claim_subject', patch.claim_subject],
+    ['claim_address', patch.claim_address],
+    ['executor', patch.executor],
+    ['review_result', patch.review_result],
+    ['court_no', patch.court_no],
+    ['court', patch.court],
+    ['control_flag', patch.control_flag]
+  ];
+  if (patch.case_no) fields.unshift(['case_no', patch.case_no]);
+
+  const assignments = fields.map(([name]) => `${name}=?`).join(',');
+  await connectionRun(db, `UPDATE general_cases SET ${assignments}, updated_at=? WHERE id=?`, [
+    ...fields.map(([, value]) => value),
+    new Date().toISOString(),
+    id
+  ]);
+  return connectionGet(db, 'SELECT * FROM general_cases WHERE id=?', [id]);
 }
 
 async function syncGeneralCaseLinkedSections(dbPath, generalCaseId) {
@@ -1920,7 +2459,9 @@ async function syncControlledCaseFromGeneral(dbPath, general) {
     general.case_no || '',
     general.plaintiff || '',
     general.defendant || '',
+    general.category || '',
     general.claim_subject || '',
+    general.claim_address || '',
     general.executor || '',
     general.review_result || '',
     general.court_no || '',
@@ -1932,7 +2473,7 @@ async function syncControlledCaseFromGeneral(dbPath, general) {
   if (existing) {
     await run(dbPath, `
       UPDATE controlled_cases
-      SET case_number=?, plaintiff=?, defendant=?, subject=?, representative=?,
+      SET case_number=?, plaintiff=?, defendant=?, category=?, subject=?, subject_address=?, representative=?,
           result=?, court_case_number=?, court=?, general_case_id=?, updated_at=?
       WHERE id=?
     `, [...shared, existing.id]);
@@ -1941,15 +2482,17 @@ async function syncControlledCaseFromGeneral(dbPath, general) {
 
   await run(dbPath, `
     INSERT INTO controlled_cases (
-      case_number, plaintiff, defendant, subject, representative, result,
+      case_number, plaintiff, defendant, category, subject, subject_address, representative, result,
       court_case_number, court, general_case_id, created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     general.case_no || '',
     general.plaintiff || '',
     general.defendant || '',
+    general.category || '',
     general.claim_subject || '',
+    general.claim_address || '',
     general.executor || '',
     general.review_result || '',
     general.court_no || '',
@@ -2022,20 +2565,26 @@ async function syncEmergencyFundFromGeneral(dbPath, general) {
   if (existing) {
     await run(dbPath, `
       UPDATE emergency_fund
-      SET pk_number=?, pk=?, fio=?, requirements=?, court=?, case_number=?,
-          case_num=?, stage=?, notes=?, executors=?, general_case_id=?, updated_at=?
+      SET kvartal=?, pk_number=?, pk=?, fio=?, prosecutor=?, address=?, requirements=?,
+          court=?, case_number=?, case_num=?, judicial_act_date=?, stage=?, notes=?,
+          executors=?, review_ready=?, general_case_id=?, updated_at=?
       WHERE id=?
     `, [
+      getEmergencyFundQuarterTextFromGeneral(general),
       general.case_no || '',
       general.case_no || '',
       general.plaintiff || general.defendant || '',
+      String(general.procedural_position || '').toLocaleLowerCase('ru-RU').includes('прокурор') ? (general.plaintiff || '') : '',
+      general.claim_address || '',
       general.claim_subject || '',
       general.court || '',
       general.court_no || '',
       general.court_no || '',
+      general.judicial_act_date_first || '',
       general.review_result || '',
       general.comments || '',
       general.executor || '',
+      Number(general.review_show_flag || 0) ? 1 : 0,
       id,
       now,
       existing.id
@@ -2045,25 +2594,71 @@ async function syncEmergencyFundFromGeneral(dbPath, general) {
 
   await run(dbPath, `
     INSERT INTO emergency_fund (
-      pk_number, pk, fio, requirements, court, case_number, case_num, stage,
-      notes, executors, general_case_id, created_at, updated_at
+      kvartal, pk_number, pk, fio, prosecutor, address, requirements, court,
+      case_number, case_num, judicial_act_date, stage, notes, executors,
+      review_ready, general_case_id, created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
+    getEmergencyFundQuarterTextFromGeneral(general),
     general.case_no || '',
     general.case_no || '',
     general.plaintiff || general.defendant || '',
+    String(general.procedural_position || '').toLocaleLowerCase('ru-RU').includes('прокурор') ? (general.plaintiff || '') : '',
+    general.claim_address || '',
     general.claim_subject || '',
     general.court || '',
     general.court_no || '',
     general.court_no || '',
+    general.judicial_act_date_first || '',
     general.review_result || '',
     general.comments || '',
     general.executor || '',
+    Number(general.review_show_flag || 0) ? 1 : 0,
     id,
     now,
     now
   ]);
+}
+
+function getEmergencyFundQuarterTextFromGeneral(general = {}) {
+  const date = toReportDate(general.registration_date || general.created_at || new Date()) || new Date();
+  const quarter = Math.floor(date.getMonth() / 3) + 1;
+  return `${['I', 'II', 'III', 'IV'][quarter - 1]} квартал ${date.getFullYear()}`;
+}
+
+function registryGeneralPatch(row = {}) {
+  return {
+    case_no: row.pk_number || '',
+    court_no: row.court_case_number || row.court_act_number || '',
+    court: row.court || '',
+    plaintiff: row.fio || '',
+    claim_address: row.address || '',
+    claim_subject: row.requirements || '',
+    executor: row.execution || '',
+    review_result: row.stage || '',
+    comments: row.notes || '',
+    judicial_act_date_first: row.court_act_date || '',
+    review_show_flag: Number(row.review_ready || 0) ? 1 : 0,
+    registry_flag: 1
+  };
+}
+
+function emergencyFundGeneralPatch(row = {}) {
+  return {
+    case_no: row.pk_number || row.pk || '',
+    court_no: row.case_number || row.case_num || '',
+    court: row.court || '',
+    plaintiff: row.fio || '',
+    claim_address: row.address || '',
+    claim_subject: row.requirements || '',
+    executor: row.executors || '',
+    review_result: row.stage || '',
+    comments: row.notes || '',
+    judicial_act_date_first: row.judicial_act_date || '',
+    review_show_flag: Number(row.review_ready || 0) ? 1 : 0,
+    emergency_fund_flag: 1
+  };
 }
 
 async function syncRegistryFromGeneral(dbPath, general) {
@@ -2079,23 +2674,29 @@ async function syncRegistryFromGeneral(dbPath, general) {
   const now = new Date().toISOString();
   const address = general.claim_address || '';
   const fio = general.plaintiff || general.defendant || '';
+  const quarterText = getEmergencyFundQuarterTextFromGeneral(general);
+  const reviewReady = Number(general.review_show_flag || 0) ? 1 : 0;
 
   if (existing) {
     await run(dbPath, `
       UPDATE registry
-      SET pk_number=?, address=?, fio=?, notes=?, court=?, court_case_number=?, stage=?, requirements=?,
-          execution=?, general_case_id=?, updated_at=?
+      SET pk_number=?, kvartal=?, address=?, fio=?, notes=?, court=?, court_case_number=?, court_act_number=?, stage=?,
+          court_act_date=?, requirements=?, execution=?, review_ready=?, general_case_id=?, updated_at=?
       WHERE id=?
     `, [
       general.case_no || '',
+      quarterText,
       address,
       fio,
       general.comments || '',
       general.court || '',
       general.court_no || '',
+      general.court_no || '',
       general.review_result || '',
+      general.judicial_act_date_first || '',
       general.claim_subject || '',
       general.executor || '',
+      reviewReady,
       id,
       now,
       existing.id
@@ -2105,20 +2706,24 @@ async function syncRegistryFromGeneral(dbPath, general) {
 
   await run(dbPath, `
     INSERT INTO registry (
-      pk_number, address, fio, notes, court, court_case_number, stage, requirements, execution,
-      general_case_id, created_at, updated_at
+      pk_number, kvartal, address, fio, notes, court, court_case_number, court_act_number, stage, court_act_date,
+      requirements, execution, review_ready, general_case_id, created_at, updated_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     general.case_no || '',
+    quarterText,
     address,
     fio,
     general.comments || '',
     general.court || '',
     general.court_no || '',
+    general.court_no || '',
     general.review_result || '',
+    general.judicial_act_date_first || '',
     general.claim_subject || '',
     general.executor || '',
+    reviewReady,
     id,
     now,
     now
@@ -2344,7 +2949,20 @@ function normCalendarTask(data = {}) {
 }
 
 function isAssignmentCalendarTask(data = {}) {
-  return String(data.type || data.task_type || '') === '\u043f\u043e\u0440\u0443\u0447\u0435\u043d\u0438\u0435';
+  const type = String(data.type || data.task_type || '');
+  return type === CALENDAR_ASSIGNMENT_TYPE || type === CALENDAR_MEETING_ASSIGNMENT_TYPE;
+}
+
+function isAdminOnlyCalendarTask(data = {}) {
+  const type = String(data.type || data.task_type || '');
+  return type === CALENDAR_ASSIGNMENT_TYPE
+    || type === CALENDAR_MEETING_ASSIGNMENT_TYPE
+    || type === CALENDAR_MEETING_TYPE;
+}
+
+function canCreateAdminCalendarTask(session = null) {
+  return normalizeRoleLevel(session?.role_level) >= ROLE_LEVELS.MAIN_ADMIN
+    || hasPermission(session, PERMISSIONS.TECH_ADMIN_ASSIGN);
 }
 
 async function findCalendarAssignmentExecutor(dbPath, data = {}) {
@@ -2474,11 +3092,326 @@ function formatRuDateServer(value = '') {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : String(value || '');
 }
 
+function parseCalendarMetadata(row = {}) {
+  try {
+    const parsed = JSON.parse(row.metadata_json || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getMeetingAssignmentMetadataIndex(row = {}) {
+  const metadata = parseCalendarMetadata(row);
+  const index = Number(metadata.meeting_task_index ?? metadata.protocol_task_index ?? -1);
+  return Number.isInteger(index) && index >= 0 ? index : -1;
+}
+
+function withMeetingAssignmentMetadata(row = {}, protocolIndex = 0) {
+  const taskText = meetingAssignmentTextFromCalendarTask(row);
+  const committeeUpdate = getMeetingAssignmentCommitteeUpdate(row);
+  const taskTime = String(row.time_val || row.time || '').trim();
+  return JSON.stringify({
+    ...parseCalendarMetadata(row),
+    source: 'meeting_protocol_task',
+    meeting_id: Number(row.meeting_id || 0),
+    meeting_task_index: Number(protocolIndex || 0),
+    ...(taskText ? { task_text: taskText } : {}),
+    ...(taskTime ? { task_time: taskTime } : {}),
+    ...(committeeUpdate ? { committee: committeeUpdate.value } : {})
+  });
+}
+
+function isMeetingAssignmentCalendarTask(row = {}) {
+  const meetingId = Number(row.meeting_id || 0);
+  if (!meetingId) return false;
+  const type = String(row.task_type || row.type || '');
+  if (type === CALENDAR_MEETING_ASSIGNMENT_TYPE) return true;
+  const description = String(row.description || row.desc || '');
+  return type === CALENDAR_ASSIGNMENT_TYPE
+    && normalizeDictionaryOptionValue(description).startsWith(normalizeDictionaryOptionValue(MEETING_ASSIGNMENT_DESCRIPTION_PREFIX));
+}
+
+function isProtocolDoneToken(value = '') {
+  const text = String(value || '');
+  return text.includes('\u2611') || text.includes('\u2610');
+}
+
+function parseMeetingProtocolTaskParts(parts = [], hasCommittee = true) {
+  const offset = hasCommittee ? 1 : 0;
+  const task = parts[offset] || '';
+  const date = parts[offset + 1] || '';
+  const maybeTime = parts[offset + 2] || '';
+  const maybeDone = parts[offset + 3] || '';
+
+  if (isProtocolDoneToken(maybeTime)) {
+    return {
+      task,
+      date,
+      time: '',
+      done: maybeTime.includes('\u2611'),
+      general_case_id: parts[offset + 3] || ''
+    };
+  }
+
+  return {
+    task,
+    date,
+    time: maybeTime,
+    done: maybeDone.includes('\u2611'),
+    general_case_id: parts[offset + 4] || ''
+  };
+}
+
+function parseMeetingProtocolRows(protocol = '') {
+  const taskRows = [];
+  const reportLines = [];
+  String(protocol || '').split('\n').map(line => line.trim()).filter(Boolean).forEach(line => {
+    if (line.startsWith('__REPORT__')) {
+      reportLines.push(line);
+      return;
+    }
+
+    const clean = line.replace(/^\d+\.\s*/, '');
+    const parts = clean.split('|').map(part => part.trim());
+    if (parts.length >= 4) {
+      const parsed = parseMeetingProtocolTaskParts(parts, true);
+      taskRows.push({
+        committee: parts[0] || '',
+        task: parsed.task,
+        date: parsed.date,
+        time: parsed.time,
+        done: parsed.done,
+        general_case_id: parsed.general_case_id
+      });
+      return;
+    }
+
+    const parsed = parseMeetingProtocolTaskParts(parts, false);
+    taskRows.push({
+      committee: '',
+      task: parsed.task,
+      date: parsed.date,
+      time: parsed.time,
+      done: parsed.done,
+      general_case_id: parsed.general_case_id
+    });
+  });
+  return { taskRows, reportLines };
+}
+
+function serializeMeetingProtocolRows(taskRows = [], reportLines = []) {
+  return taskRows
+    .map((row, index) => {
+      const done = row.done ? '\u2611' : '\u2610';
+      return `${index + 1}. ${row.committee || ''} | ${row.task || ''} | ${row.date || ''} | ${row.time || ''} | ${done} | ${row.general_case_id || ''}`;
+    })
+    .concat(reportLines)
+    .join('\n');
+}
+
+function isMeetingAssignmentHelperLine(value = '') {
+  const text = normalizeDictionaryOptionValue(value);
+  return text.startsWith('кому:')
+    || text.startsWith('ответственные:')
+    || text.startsWith('совещание:');
+}
+
+function meetingAssignmentTextFromCalendarTask(row = {}) {
+  const assignmentLine = String(row.assignment || '')
+    .split('\n')
+    .map(line => line.trim())
+    .find(line => line && !isMeetingAssignmentHelperLine(line));
+  if (assignmentLine) return assignmentLine;
+
+  const metadataText = String(parseCalendarMetadata(row).task_text || '').trim();
+  if (metadataText) return metadataText;
+
+  const description = String(row.description || row.desc || '');
+  const prefixPattern = new RegExp(`^${MEETING_ASSIGNMENT_DESCRIPTION_PREFIX}\\s*:\\s*`, 'i');
+  const fromDescription = description.replace(prefixPattern, '').trim();
+  if (fromDescription && fromDescription !== description) return fromDescription;
+  return '';
+}
+
+function getMeetingAssignmentCommitteeUpdate(row = {}) {
+  const metadata = parseCalendarMetadata(row);
+  const lines = `${row.assignment || ''}\n${row.note_text || ''}\n${row.private_note || ''}`
+    .split('\n')
+    .map(line => line.trim());
+
+  for (const line of lines) {
+    const match = line.match(/^(?:Кому|Ответственные)\s*:\s*(.*)$/i);
+    if (match) {
+      const value = String(match[1] || '')
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean)
+        .join('§§');
+      return { found: true, value };
+    }
+  }
+
+  if (typeof metadata.committee === 'string') return { found: true, value: metadata.committee };
+  return null;
+}
+
+function normalizeMeetingAssignmentCalendarPayload(data = {}) {
+  if (!isMeetingAssignmentCalendarTask(data)) return data;
+  const taskText = meetingAssignmentTextFromCalendarTask(data);
+  if (taskText) data.desc = `${MEETING_ASSIGNMENT_DESCRIPTION_PREFIX}: ${taskText}`;
+
+  const protocolIndex = getMeetingAssignmentMetadataIndex(data);
+  if (protocolIndex >= 0) data.metadata_json = withMeetingAssignmentMetadata(data, protocolIndex);
+  return data;
+}
+
+async function findMeetingProtocolTaskIndex(dbPath, calendarTask = {}, taskRows = []) {
+  const metadataIndex = getMeetingAssignmentMetadataIndex(calendarTask);
+  if (Number.isInteger(metadataIndex) && metadataIndex >= 0 && taskRows[metadataIndex]) return metadataIndex;
+
+  const taskText = normalizeDictionaryOptionValue(meetingAssignmentTextFromCalendarTask(calendarTask));
+  if (taskText) {
+    const textIndex = taskRows.findIndex(row => normalizeDictionaryOptionValue(row.task) === taskText);
+    if (textIndex >= 0) return textIndex;
+  }
+
+  const generatedTasks = (await all(dbPath, 'SELECT id, meeting_id, task_type, "type", description, "desc", assignment, metadata_json FROM calendar_tasks WHERE COALESCE(meeting_id,0)=? ORDER BY id', [calendarTask.meeting_id]).catch(() => []))
+    .filter(task => isMeetingAssignmentCalendarTask(task));
+  const orderIndex = generatedTasks.findIndex(task => Number(task.id || 0) === Number(calendarTask.id || 0));
+  return taskRows[orderIndex] ? orderIndex : -1;
+}
+
+async function findExistingMeetingAssignmentCalendarTask(dbPath, data = {}) {
+  if (!isMeetingAssignmentCalendarTask(data)) return null;
+  const meetingId = Number(data.meeting_id || 0);
+  const protocolIndex = getMeetingAssignmentMetadataIndex(data);
+  if (!meetingId || protocolIndex < 0) return null;
+
+  const rows = await all(dbPath, 'SELECT * FROM calendar_tasks WHERE COALESCE(meeting_id,0)=? ORDER BY id', [meetingId]).catch(() => []);
+  return rows
+    .filter(task => isMeetingAssignmentCalendarTask(task))
+    .find(task => getMeetingAssignmentMetadataIndex(task) === protocolIndex) || null;
+}
+
+async function dedupeMeetingAssignmentCalendarTasks(dbPath, meetingId, preferredId = 0) {
+  const id = Number(meetingId || 0);
+  if (!id) return 0;
+
+  const rows = (await all(dbPath, 'SELECT * FROM calendar_tasks WHERE COALESCE(meeting_id,0)=? ORDER BY id', [id]).catch(() => []))
+    .filter(task => isMeetingAssignmentCalendarTask(task));
+  if (rows.length < 2) return 0;
+
+  const meeting = await get(dbPath, 'SELECT id, protocol FROM meetings WHERE id=? LIMIT 1', [id]).catch(() => null);
+  const parsed = parseMeetingProtocolRows(meeting?.protocol || '');
+  const groups = new Map();
+
+  for (const task of rows) {
+    let protocolIndex = getMeetingAssignmentMetadataIndex(task);
+    if (protocolIndex < 0 && parsed.taskRows.length) {
+      protocolIndex = await findMeetingProtocolTaskIndex(dbPath, task, parsed.taskRows);
+    }
+    if (protocolIndex < 0) continue;
+    if (!groups.has(protocolIndex)) groups.set(protocolIndex, []);
+    groups.get(protocolIndex).push(task);
+  }
+
+  let deleted = 0;
+  for (const [protocolIndex, group] of groups.entries()) {
+    if (!group.length) continue;
+    const keep = group.find(task => Number(task.id || 0) === Number(preferredId || 0)) || group[0];
+    await run(dbPath, 'UPDATE calendar_tasks SET metadata_json=? WHERE id=?', [
+      withMeetingAssignmentMetadata(keep, protocolIndex),
+      keep.id
+    ]).catch(() => {});
+
+    for (const task of group) {
+      if (Number(task.id || 0) === Number(keep.id || 0)) continue;
+      const result = await run(dbPath, 'DELETE FROM calendar_tasks WHERE id=?', [task.id]).catch(() => ({ changes: 0 }));
+      deleted += Number(result?.changes || 0);
+    }
+  }
+
+  return deleted;
+}
+
+async function syncMeetingProtocolTaskFromCalendar(dbPath, calendarTask = {}) {
+  if (!isMeetingAssignmentCalendarTask(calendarTask)) return;
+  const meetingId = Number(calendarTask.meeting_id || 0);
+  if (!meetingId) return;
+
+  const meeting = await get(dbPath, 'SELECT id, protocol FROM meetings WHERE id=? LIMIT 1', [meetingId]).catch(() => null);
+  if (!meeting) return;
+
+  const parsed = parseMeetingProtocolRows(meeting.protocol || '');
+  if (!parsed.taskRows.length) return;
+
+  const taskIndex = await findMeetingProtocolTaskIndex(dbPath, calendarTask, parsed.taskRows);
+  if (taskIndex < 0) return;
+
+  const target = parsed.taskRows[taskIndex];
+  let changed = false;
+  const nextTask = meetingAssignmentTextFromCalendarTask(calendarTask);
+  if (nextTask && target.task !== nextTask) {
+    target.task = nextTask;
+    changed = true;
+  }
+  const committeeUpdate = getMeetingAssignmentCommitteeUpdate(calendarTask);
+  if (committeeUpdate && target.committee !== committeeUpdate.value) {
+    target.committee = committeeUpdate.value;
+    changed = true;
+  }
+  const nextDate = formatRuDateServer(calendarTask.date_str || calendarTask.date || '');
+  if (nextDate && target.date !== nextDate) {
+    target.date = nextDate;
+    changed = true;
+  }
+  const nextTime = String(calendarTask.time_val || calendarTask.time || '').trim();
+  if (target.time !== nextTime) {
+    target.time = nextTime;
+    changed = true;
+  }
+  const nextGeneralCaseId = String(calendarTask.general_case_id || '').trim();
+  if (nextGeneralCaseId && String(target.general_case_id || '') !== nextGeneralCaseId) {
+    target.general_case_id = nextGeneralCaseId;
+    changed = true;
+  }
+  const nextDone = Number(calendarTask.done || 0) === 1;
+  if (Boolean(target.done) !== nextDone) {
+    target.done = nextDone;
+    changed = true;
+  }
+
+  if (!changed) return;
+  await run(dbPath, 'UPDATE meetings SET protocol=?, updated_at=? WHERE id=?', [
+    serializeMeetingProtocolRows(parsed.taskRows, parsed.reportLines),
+    new Date().toISOString(),
+    meetingId
+  ]);
+}
+
 function dayDifference(fromIso, toIso) {
   const from = String(fromIso || '').split('-').map(Number);
   const to = String(toIso || '').split('-').map(Number);
   if (from.length !== 3 || to.length !== 3 || from.some(Number.isNaN) || to.some(Number.isNaN)) return 0;
   return Math.round((Date.UTC(to[0], to[1] - 1, to[2]) - Date.UTC(from[0], from[1] - 1, from[2])) / 86400000);
+}
+
+function workingDayDifference(fromDate, toDate = new Date()) {
+  const from = new Date(fromDate);
+  const to = new Date(toDate);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 0;
+  const cursor = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const end = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  if (cursor >= end) return 0;
+  let days = 0;
+  cursor.setDate(cursor.getDate() + 1);
+  while (cursor <= end) {
+    const day = cursor.getDay();
+    if (day !== 0 && day !== 6) days += 1;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return days;
 }
 
 function pluralDays(value) {
@@ -2489,6 +3422,16 @@ function pluralDays(value) {
   if (mod10 === 1) return 'день';
   if (mod10 >= 2 && mod10 <= 4) return 'дня';
   return 'дней';
+}
+
+function pluralWorkingDays(value) {
+  const number = Math.abs(Number(value || 0));
+  const mod100 = number % 100;
+  const mod10 = number % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'рабочих дней';
+  if (mod10 === 1) return 'рабочий день';
+  if (mod10 >= 2 && mod10 <= 4) return 'рабочих дня';
+  return 'рабочих дней';
 }
 
 function cleanNotificationTaskTitle(value = '') {
@@ -2623,8 +3566,8 @@ async function buildUserNotifications(dbPath, session) {
     }
 
     const taskDescription = String(row.description || row.desc || row.assignment || '');
-    const isDeadlineTask = type === 'процессуальный_срок'
-      || (type === 'поручение' && /(срок|последн(?:ий|его)\s+день|подать|подач[аи]|жалоб)/i.test(taskDescription));
+    const isAssignmentDeadlineTask = type === CALENDAR_ASSIGNMENT_TYPE || type === CALENDAR_MEETING_ASSIGNMENT_TYPE;
+    const isDeadlineTask = type === 'процессуальный_срок' || isAssignmentDeadlineTask;
     if (isDeadlineTask) {
       const dueAt = parseLocalDateTime(dateValue, timeValue, true);
       if (!dueAt || dueAt < overdueFloor || dueAt > horizon) continue;
@@ -2632,7 +3575,7 @@ async function buildUserNotifications(dbPath, session) {
       const days = dayDifference(todayIso, dateValue);
       const caseLabel = notificationCaseLabel(row);
       const taskTitle = cleanNotificationTaskTitle(taskDescription);
-      const deadlineLabel = getDeadlineLabel(taskDescription);
+      const deadlineLabel = isAssignmentDeadlineTask ? 'срок исполнения поручения' : getDeadlineLabel(taskDescription);
       let message;
       if (overdue) {
         message = `По делу ${caseLabel} ${deadlineLabel} истёк ${formatRuDateServer(dateValue)}, а задача «${taskTitle}» не выполнена!`;
@@ -2645,7 +3588,9 @@ async function buildUserNotifications(dbPath, session) {
         key: `deadline:${row.id}:${dateValue}:${timeValue || 'end-of-day'}`,
         status: overdue ? 'overdue' : 'active',
         severity: 'deadline',
-        title: overdue ? 'Просроченный процессуальный срок' : 'Процессуальный срок',
+        title: isAssignmentDeadlineTask
+          ? (overdue ? 'Просроченное поручение' : 'Срок исполнения поручения')
+          : (overdue ? 'Просроченный процессуальный срок' : 'Процессуальный срок'),
         message,
         due_at: dueAt.toISOString(),
         source_type: 'calendar_task',
@@ -2672,15 +3617,15 @@ async function buildUserNotifications(dbPath, session) {
   for (const row of staleRows) {
     const changedAt = new Date(row.updated_at || row.created_at || 0);
     if (Number.isNaN(changedAt.getTime())) continue;
-    const inactiveDays = Math.floor((now.getTime() - changedAt.getTime()) / 86400000);
-    if (inactiveDays < 14) continue;
+    const inactiveWorkDays = workingDayDifference(changedAt, now);
+    if (inactiveWorkDays < 2) continue;
     const caseLabel = notificationCaseLabel(row);
     notifications.push({
       key: `stale-case:${row.id}:${toIsoDateLocal(changedAt)}`,
       status: 'active',
       severity: 'stale',
       title: 'Дело давно не обновлялось',
-      message: `Дело ${caseLabel} на контроле у руководителя, но не обновлялось ${inactiveDays} ${pluralDays(inactiveDays)}.`,
+      message: `Дело ${caseLabel} на контроле у руководителя, но не обновлялось ${inactiveWorkDays} ${pluralWorkingDays(inactiveWorkDays)}.`,
       due_at: changedAt.toISOString(),
       source_type: 'general_case',
       source_id: row.id,
@@ -2827,10 +3772,10 @@ function normMunicipalRegistry(data = {}) {
     property_type: anyValue(data, ['property_type'], ''),
     notes: anyValue(data, ['notes'], ''),
     court: anyValue(data, ['court'], ''),
-    court_case_number: anyValue(data, ['court_case_number', 'court_no'], ''),
+    court_case_number: anyValue(data, ['court_case_number', 'court_no', 'court_act_number'], ''),
     stage: anyValue(data, ['stage'], ''),
     court_act_date: anyValue(data, ['court_act_date'], ''),
-    court_act_number: anyValue(data, ['court_act_number'], ''),
+    court_act_number: anyValue(data, ['court_act_number', 'court_case_number', 'court_no'], ''),
     court_act: anyValue(data, ['court_act'], ''),
     requirements: anyValue(data, ['requirements'], ''),
     appeal: anyValue(data, ['appeal'], ''),
@@ -2913,7 +3858,7 @@ if (path === '/api/meeting-participants' && req.method === 'GET') {
 }
 
 if (path === '/api/meetings' && req.method === 'GET') {
-  sendJson(res, 200, await all(dbPath, 'SELECT * FROM meetings ORDER BY date_val DESC, time_val DESC, id DESC LIMIT 5000'));
+  sendJson(res, 200, await all(dbPath, `SELECT * FROM meetings ORDER BY ${meetingDateOrderSql('date_val')} DESC, time_val DESC, id DESC LIMIT 5000`));
   return true;
 }
 
@@ -2937,6 +3882,125 @@ if (path === '/api/meetings' && req.method === 'POST') {
   ]);
   sendJson(res, 201, await get(dbPath, 'SELECT * FROM meetings WHERE id=?', [result.id]));
   return true;
+}
+
+const meetingDocumentsFolderOpenMatch = path.match(/^\/api\/meetings\/(\d+)\/documents\/folder\/open$/);
+if (meetingDocumentsFolderOpenMatch && req.method === 'POST') {
+  const meetingId = Number(meetingDocumentsFolderOpenMatch[1]);
+  const meeting = await get(dbPath, 'SELECT * FROM meetings WHERE id=?', [meetingId]);
+  if (!meeting) { sendJson(res, 404, { error: 'meeting_not_found' }); return true; }
+  const folderPath = await ensureMeetingDocumentsFolder(dbPath, meeting);
+  if (!isPathInside(meetingDocumentsRoot(dbPath), folderPath)) { sendJson(res, 403, { error: 'invalid_folder_path' }); return true; }
+  await openFileWithSystem(folderPath);
+  sendJson(res, 200, { ok: true, path: folderPath, name: pathModule.basename(folderPath) });
+  return true;
+}
+
+const meetingDocumentsFolderMatch = path.match(/^\/api\/meetings\/(\d+)\/documents\/folder$/);
+if (meetingDocumentsFolderMatch && req.method === 'GET') {
+  const meetingId = Number(meetingDocumentsFolderMatch[1]);
+  const meeting = await get(dbPath, 'SELECT * FROM meetings WHERE id=?', [meetingId]);
+  if (!meeting) { sendJson(res, 404, { error: 'meeting_not_found' }); return true; }
+  const folderPath = await ensureMeetingDocumentsFolder(dbPath, meeting);
+  sendJson(res, 200, { path: folderPath, name: pathModule.basename(folderPath) });
+  return true;
+}
+
+const meetingDocumentOpenMatch = path.match(/^\/api\/meetings\/(\d+)\/documents\/(\d+)\/open$/);
+if (meetingDocumentOpenMatch && req.method === 'POST') {
+  const meetingId = Number(meetingDocumentOpenMatch[1]);
+  const documentId = Number(meetingDocumentOpenMatch[2]);
+  const documentRow = await get(dbPath, 'SELECT * FROM meeting_documents WHERE id=? AND meeting_id=?', [documentId, meetingId]);
+  if (!documentRow) { sendJson(res, 404, { error: 'document_not_found' }); return true; }
+  const filePath = documentRow.file_path || '';
+  if (!isPathInside(meetingDocumentsRoot(dbPath), filePath)) { sendJson(res, 403, { error: 'invalid_document_path' }); return true; }
+  try {
+    if (!fs.statSync(filePath).isFile()) { sendJson(res, 404, { error: 'file_not_found' }); return true; }
+  } catch {
+    sendJson(res, 404, { error: 'file_not_found' });
+    return true;
+  }
+  await openFileWithSystem(filePath);
+  sendJson(res, 200, { ok: true });
+  return true;
+}
+
+const meetingDocumentMatch = path.match(/^\/api\/meetings\/(\d+)\/documents\/(\d+)$/);
+if (meetingDocumentMatch && req.method === 'DELETE') {
+  const meetingId = Number(meetingDocumentMatch[1]);
+  const documentId = Number(meetingDocumentMatch[2]);
+  const documentRow = await get(dbPath, 'SELECT * FROM meeting_documents WHERE id=? AND meeting_id=?', [documentId, meetingId]);
+  if (!documentRow) { sendJson(res, 404, { error: 'document_not_found' }); return true; }
+
+  const root = meetingDocumentsRoot(dbPath);
+  const filePath = documentRow.file_path || '';
+  await run(dbPath, 'DELETE FROM meeting_documents WHERE id=? AND meeting_id=?', [documentId, meetingId]);
+  if (filePath && isPathInside(root, filePath)) {
+    try {
+      if (fs.statSync(filePath).isFile()) fs.unlinkSync(filePath);
+    } catch {}
+  }
+  const nextDocument = await get(dbPath, 'SELECT file_path FROM meeting_documents WHERE meeting_id=? ORDER BY created_at DESC, id DESC LIMIT 1', [meetingId]).catch(() => null);
+  await run(dbPath, 'UPDATE meetings SET attachment_path=?, updated_at=? WHERE id=?', [nextDocument?.file_path || '', new Date().toISOString(), meetingId]).catch(() => {});
+  sendJson(res, 200, { ok: true });
+  return true;
+}
+
+const meetingDocumentsMatch = path.match(/^\/api\/meetings\/(\d+)\/documents$/);
+if (meetingDocumentsMatch) {
+  const meetingId = Number(meetingDocumentsMatch[1]);
+  const meeting = await get(dbPath, 'SELECT * FROM meetings WHERE id=?', [meetingId]);
+  if (!meeting) { sendJson(res, 404, { error: 'meeting_not_found' }); return true; }
+
+  if (req.method === 'GET') {
+    sendJson(res, 200, await listMeetingDocuments(dbPath, meetingId));
+    return true;
+  }
+
+  if (req.method === 'POST') {
+    const body = await readBody(req, { maxBytes: MAX_MEETING_DOCUMENT_BODY_BYTES });
+    const originalName = sanitizeUploadedFileName(anyValue(body, ['original_name', 'file_name', 'name'], 'document'));
+    const ext = pathModule.extname(originalName).toLowerCase();
+    if (!MEETING_DOCUMENT_MIME[ext]) {
+      sendJson(res, 415, { error: 'unsupported_document_type', message: 'Поддерживаются PDF, DOC, DOCX, XLS, XLSX, TXT, RTF, PNG, JPG.' });
+      return true;
+    }
+
+    const rawBase64 = String(anyValue(body, ['data_base64', 'base64', 'content'], '') || '').replace(/^data:[^;]+;base64,/i, '').replace(/\s/g, '');
+    if (!rawBase64) { sendJson(res, 400, { error: 'document_data_required' }); return true; }
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (!buffer.length) { sendJson(res, 400, { error: 'empty_document' }); return true; }
+    if (buffer.length > MAX_MEETING_DOCUMENT_BYTES) { sendJson(res, 413, { error: 'document_too_large' }); return true; }
+
+    const folderPath = await ensureMeetingDocumentsFolder(dbPath, meeting);
+    const storedName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${originalName}`;
+    const filePath = pathModule.join(folderPath, storedName);
+    if (!isPathInside(folderPath, filePath)) { sendJson(res, 400, { error: 'invalid_file_name' }); return true; }
+    fs.writeFileSync(filePath, buffer, { flag: 'wx' });
+
+    const result = await run(dbPath, `
+      INSERT INTO meeting_documents (meeting_id, original_name, stored_name, file_path, folder_path, mime_type, size_bytes, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [
+      meetingId,
+      originalName,
+      storedName,
+      filePath,
+      folderPath,
+      anyValue(body, ['mime_type', 'type'], '') || MEETING_DOCUMENT_MIME[ext] || '',
+      buffer.length,
+      new Date().toISOString(),
+      new Date().toISOString()
+    ]);
+
+    if (!meeting.attachment_path) {
+      await run(dbPath, 'UPDATE meetings SET attachment_path=?, updated_at=? WHERE id=?', [filePath, new Date().toISOString(), meetingId]).catch(() => {});
+    }
+
+    const savedDocument = await get(dbPath, 'SELECT * FROM meeting_documents WHERE id=?', [result.id]);
+    sendJson(res, 201, serializeMeetingDocument(savedDocument));
+    return true;
+  }
 }
 
 const meetingsMatchSourcePort = path.match(/^\/api\/meetings\/(\d+)$/);
@@ -2963,6 +4027,7 @@ if (meetingsMatchSourcePort) {
     return true;
   }
   if (req.method === 'DELETE') {
+    await run(dbPath, 'DELETE FROM meeting_documents WHERE meeting_id=?', [id]).catch(() => {});
     await run(dbPath, 'DELETE FROM meetings WHERE id=?', [id]);
     sendJson(res, 200, { ok: true });
     return true;
@@ -3195,6 +4260,45 @@ if (meetingsMatchSourcePort) {
         return true;
       }
 
+      if (category === 'claim_subject') {
+        const parentId = await resolveCaseSubjectCategoryId(dbPath, body);
+        if (!parentId) {
+          sendJson(res, 400, { error: 'parent_category_required' });
+          return true;
+        }
+        if (parsedId.id && parsedId.type !== 'case_subject') {
+          sendJson(res, 400, { error: 'invalid_option_id' });
+          return true;
+        }
+        if (parsedId.id) {
+          const existing = await get(dbPath, 'SELECT id FROM case_subject_options WHERE id=?', [parsedId.id]);
+          if (!existing) {
+            sendJson(res, 404, { error: 'option_not_found' });
+            return true;
+          }
+          const duplicate = (await all(dbPath, 'SELECT id, value FROM case_subject_options WHERE category_id=? AND id<>?', [parentId, parsedId.id]).catch(() => []))
+            .find(row => normalizeDictionaryOptionValue(row.value) === normalizeDictionaryOptionValue(value));
+          if (duplicate) {
+            sendJson(res, 409, { error: 'option_duplicate' });
+            return true;
+          }
+          await run(dbPath, 'UPDATE case_subject_options SET category_id=?, value=?, sort_order=?, updated_at=? WHERE id=?', [parentId, value, sortOrder, new Date().toISOString(), parsedId.id]);
+          sendJson(res, 200, await getCaseSubjectDictionaryRow(dbPath, parsedId.id));
+          return true;
+        }
+        const duplicate = (await all(dbPath, 'SELECT id, value FROM case_subject_options WHERE category_id=?', [parentId]).catch(() => []))
+          .find(row => normalizeDictionaryOptionValue(row.value) === normalizeDictionaryOptionValue(value));
+        if (duplicate) {
+          sendJson(res, 409, { error: 'option_duplicate' });
+          return true;
+        }
+        const result = await run(dbPath, 'INSERT INTO case_subject_options (category_id, value, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', [
+          parentId, value, sortOrder, new Date().toISOString(), new Date().toISOString()
+        ]);
+        sendJson(res, 201, await getCaseSubjectDictionaryRow(dbPath, result.id));
+        return true;
+      }
+
       if (parsedId.id) {
         if (parsedId.type !== 'option') {
           sendJson(res, 400, { error: 'invalid_option_id' });
@@ -3245,6 +4349,26 @@ if (meetingsMatchSourcePort) {
           return true;
         }
         await run(dbPath, 'DELETE FROM meeting_participants WHERE id=?', [parsedId.id]);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+
+      if (parsedId.type === 'case_subject') {
+        const option = await get(dbPath, `
+          SELECT subject.id, subject.value, category.value AS parent_value
+          FROM case_subject_options subject
+          JOIN app_options category ON category.id=subject.category_id AND category.category='case_category'
+          WHERE subject.id=?
+        `, [parsedId.id]);
+        if (!option) {
+          sendJson(res, 404, { error: 'option_not_found' });
+          return true;
+        }
+        if (await isCaseSubjectValueUsed(dbPath, option.parent_value, option.value)) {
+          sendJson(res, 409, { error: 'option_in_use' });
+          return true;
+        }
+        await run(dbPath, 'DELETE FROM case_subject_options WHERE id=?', [parsedId.id]);
         sendJson(res, 200, { ok: true });
         return true;
       }
@@ -3528,6 +4652,43 @@ if (meetingsMatchSourcePort) {
         sendJson(res, 200, rows.map(row => ({ ...row, id: String(row.id), system_flag: Number(row.system_flag || 0) })));
         return true;
       }
+      if (category === 'claim_subject') {
+        const parentId = Number(parsedUrl.searchParams.get('parent_id') || parsedUrl.searchParams.get('category_id') || 0);
+        const parentCategory = String(parsedUrl.searchParams.get('parent_category') || parsedUrl.searchParams.get('case_category') || '').trim();
+        let resolvedParentId = parentId;
+        if (!resolvedParentId && parentCategory) {
+          const parent = await findCaseCategoryOptionByValue(dbPath, parentCategory);
+          resolvedParentId = Number(parent?.id || 0);
+        }
+
+        if (resolvedParentId) {
+          const rows = await all(dbPath, `
+            SELECT value
+            FROM case_subject_options
+            WHERE category_id=?
+            ORDER BY sort_order, value, id
+          `, [resolvedParentId]);
+          sendJson(res, 200, rows.map(row => row.value));
+          return true;
+        }
+
+        if (parentId || parentCategory) {
+          sendJson(res, 200, []);
+          return true;
+        }
+
+        const rows = await all(dbPath, `
+          SELECT value
+          FROM case_subject_options
+          UNION
+          SELECT value
+          FROM app_options
+          WHERE category='claim_subject'
+          ORDER BY value
+        `, []);
+        sendJson(res, 200, rows.map(row => row.value));
+        return true;
+      }
       const rows = await all(dbPath, 'SELECT value FROM app_options WHERE category=? ORDER BY value', [category]);
       sendJson(res, 200, rows.map(r => r.value)); return true;
     }
@@ -3543,6 +4704,8 @@ if (meetingsMatchSourcePort) {
         whereParts.push('(' + cols.map(c => `LOWER(COALESCE(${c},'')) LIKE LOWER(?)`).join(' OR ') + ')');
         params.push(...cols.map(() => `%${search}%`));
       }
+      whereParts.push(`LOWER(TRIM(COALESCE(case_no,''))) <> LOWER(?)`);
+      params.push(EXTERNAL_GENERAL_CASE_NO);
       if (!hasPermission(session, PERMISSIONS.CASES_VIEW_ANY)) {
         whereParts.push(`COALESCE(executor,'')=?`);
         params.push(session.full_name);
@@ -3579,7 +4742,9 @@ if (meetingsMatchSourcePort) {
         row.case_no || '',
         row.plaintiff || '',
         row.defendant || '',
+        row.category || '',
         row.claim_subject || '',
+        row.claim_address || '',
         row.executor || '',
         historyText,
         row.court_no || '',
@@ -3589,10 +4754,10 @@ if (meetingsMatchSourcePort) {
       ];
 
       if (existing) {
-        await run(dbPath, `UPDATE controlled_cases SET case_number=?, plaintiff=?, defendant=?, subject=?, representative=?, result=?, court_case_number=?, court=?, general_case_id=?, updated_at=? WHERE id=?`, [...vals, existing.id]);
+        await run(dbPath, `UPDATE controlled_cases SET case_number=?, plaintiff=?, defendant=?, category=?, subject=?, subject_address=?, representative=?, result=?, court_case_number=?, court=?, general_case_id=?, updated_at=? WHERE id=?`, [...vals, existing.id]);
         sendJson(res, 200, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [existing.id]));
       } else {
-        const result = await run(dbPath, `INSERT INTO controlled_cases (case_number, plaintiff, defendant, subject, representative, result, court_case_number, court, general_case_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, vals);
+        const result = await run(dbPath, `INSERT INTO controlled_cases (case_number, plaintiff, defendant, category, subject, subject_address, representative, result, court_case_number, court, general_case_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, vals);
         sendJson(res, 201, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [result.id]));
       }
       return true;
@@ -3634,7 +4799,7 @@ if (meetingsMatchSourcePort) {
         row.review_result || '',
         row.claim_subject || '',
         0,
-        '',
+        hearingDate,
         id,
         new Date().toISOString()
       ];
@@ -3900,51 +5065,80 @@ if (meetingsMatchSourcePort) {
 
     if (path === '/api/controlled-cases' && req.method === 'GET') {
       const search = (parsedUrl.searchParams.get('search') || '').trim();
-      const cols = ['case_number','plaintiff','defendant','subject','representative','result','court_case_number','court'];
-      const where = search ? 'WHERE ' + cols.map(c => `LOWER(COALESCE(${c},'')) LIKE LOWER(?)`).join(' OR ') : '';
+      const cols = [
+        'c.case_number', 'c.plaintiff', 'c.defendant',
+        `COALESCE(NULLIF(c.category,''),g.category,'')`,
+        'c.subject', `COALESCE(NULLIF(c.subject_address,''),g.claim_address,'')`,
+        'c.representative', 'c.result', 'c.court_case_number', 'c.court'
+      ];
+      const where = search ? 'WHERE ' + cols.map(column => `LOWER(COALESCE(${column},'')) LIKE LOWER(?)`).join(' OR ') : '';
       const params = search ? cols.map(() => `%${search}%`) : [];
-      sendJson(res, 200, await all(dbPath, `SELECT * FROM controlled_cases ${where} ORDER BY id DESC LIMIT 2000`, params));
+      sendJson(res, 200, await all(dbPath, `
+        SELECT c.*,
+          COALESCE(NULLIF(c.category,''),g.category,'') AS category,
+          COALESCE(NULLIF(c.subject_address,''),g.claim_address,'') AS subject_address
+        FROM controlled_cases c
+        LEFT JOIN general_cases g ON g.id=c.general_case_id
+        ${where}
+        ORDER BY c.id DESC LIMIT 2000
+      `, params));
       return true;
     }
 
     if (path === '/api/controlled-cases' && req.method === 'POST') {
       const d = normControlled(await readBody(req));
-      const generalCaseId = Number(d.general_case_id || 0);
-      if (!generalCaseId || !(await get(dbPath, 'SELECT id FROM general_cases WHERE id=?', [generalCaseId]))) {
-        sendJson(res, 400, { error: 'general_case_id_required' });
-        return true;
-      }
-      const existingControlled = await get(dbPath, 'SELECT id FROM controlled_cases WHERE general_case_id=? ORDER BY id LIMIT 1', [generalCaseId]);
-      if (existingControlled) {
-        await run(dbPath, `UPDATE controlled_cases SET case_number=?,plaintiff=?,defendant=?,subject=?,representative=?,result=?,court_case_number=?,court=?,updated_at=? WHERE id=?`, [
-          d.case_number,d.plaintiff,d.defendant,d.subject,d.representative,d.result,d.court_case_number,d.court,new Date().toISOString(),existingControlled.id
-        ]);
-        const saved = await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [existingControlled.id]);
-        await updateGeneralCaseFromLinkedSection(dbPath, generalCaseId, {
-          ...(saved.case_number ? { case_no: saved.case_number } : {}), plaintiff: saved.plaintiff, defendant: saved.defendant,
-          claim_subject: saved.subject, executor: saved.representative, review_result: saved.result,
-          court_no: saved.court_case_number, court: saved.court, control_flag: 1
-        });
-        sendJson(res, 200, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [existingControlled.id]));
-        return true;
-      }
-      const result = await run(dbPath, `
-        INSERT INTO controlled_cases (
-          case_number, plaintiff, defendant, subject, representative, result,
-          court_case_number, court, general_case_id, created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        d.case_number, d.plaintiff, d.defendant, d.subject, d.representative, d.result,
-        d.court_case_number, d.court, d.general_case_id, new Date().toISOString(), new Date().toISOString()
-      ]);
-      const saved = await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [result.id]);
-      await updateGeneralCaseFromLinkedSection(dbPath, generalCaseId, {
-        ...(saved.case_number ? { case_no: saved.case_number } : {}), plaintiff: saved.plaintiff, defendant: saved.defendant,
-        claim_subject: saved.subject, executor: saved.representative, review_result: saved.result,
-        court_no: saved.court_case_number, court: saved.court, control_flag: 1
+      const result = await withTransaction(dbPath, async db => {
+        let generalCaseId = Number(d.general_case_id || 0);
+        if (generalCaseId) {
+          const existingGeneral = await connectionGet(db, 'SELECT id FROM general_cases WHERE id=?', [generalCaseId]);
+          if (!existingGeneral) {
+            const error = new Error('general_case_not_found');
+            error.code = 'GENERAL_CASE_NOT_FOUND';
+            throw error;
+          }
+        }
+
+        let existingControlled = generalCaseId
+          ? await connectionGet(db, 'SELECT id FROM controlled_cases WHERE general_case_id=? ORDER BY id LIMIT 1', [generalCaseId])
+          : null;
+        const caseNumber = normalizeControlledCaseNumberValue(d.case_number);
+        if (!existingControlled && !generalCaseId && caseNumber) {
+          existingControlled = await connectionGet(db, `
+            SELECT id FROM controlled_cases
+            WHERE LOWER(TRIM(COALESCE(case_number, '')))=LOWER(?)
+            ORDER BY id DESC LIMIT 1
+          `, [caseNumber]);
+        }
+
+        const now = new Date().toISOString();
+        let controlledId = Number(existingControlled?.id || 0);
+        const status = existingControlled ? 200 : 201;
+
+        if (controlledId) {
+          await connectionRun(db, `UPDATE controlled_cases SET case_number=?,plaintiff=?,defendant=?,category=?,subject=?,subject_address=?,representative=?,result=?,court_case_number=?,court=?,updated_at=? WHERE id=?`, [
+            d.case_number,d.plaintiff,d.defendant,d.category,d.subject,d.subject_address,d.representative,d.result,d.court_case_number,d.court,now,controlledId
+          ]);
+        } else {
+          const insert = await connectionRun(db, `
+            INSERT INTO controlled_cases (
+              case_number, plaintiff, defendant, category, subject, subject_address, representative, result,
+              court_case_number, court, general_case_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `, [
+            d.case_number, d.plaintiff, d.defendant, d.category, d.subject, d.subject_address, d.representative, d.result,
+            d.court_case_number, d.court, generalCaseId || null, now, now
+          ]);
+          controlledId = insert.id;
+        }
+
+        const saved = await connectionGet(db, 'SELECT * FROM controlled_cases WHERE id=?', [controlledId]);
+        if (generalCaseId) {
+          await updateGeneralCaseFromControlledConnection(db, generalCaseId, saved);
+        }
+        return { status, saved };
       });
-      sendJson(res, 201, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [result.id]));
+      sendJson(res, result.status, result.saved);
       return true;
     }
 
@@ -3982,12 +5176,12 @@ if (meetingsMatchSourcePort) {
 
       const result = await run(dbPath, `
         INSERT INTO controlled_cases (
-          case_number, plaintiff, defendant, subject, representative, result,
+          case_number, plaintiff, defendant, category, subject, subject_address, representative, result,
           court_case_number, court, general_case_id, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
-        d.case_number, d.plaintiff, d.defendant, d.subject, d.representative, d.result,
+        d.case_number, d.plaintiff, d.defendant, d.category, d.subject, d.subject_address, d.representative, d.result,
         d.court_case_number, d.court, d.general_case_id, new Date().toISOString(), new Date().toISOString()
       ]);
 
@@ -4008,31 +5202,44 @@ if (meetingsMatchSourcePort) {
       const id = Number(controlledMatch[1]);
 
       if (req.method === 'GET') {
-        sendJson(res, 200, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [id]));
+        sendJson(res, 200, await get(dbPath, `
+          SELECT c.*,
+            COALESCE(NULLIF(c.category,''),g.category,'') AS category,
+            COALESCE(NULLIF(c.subject_address,''),g.claim_address,'') AS subject_address
+          FROM controlled_cases c
+          LEFT JOIN general_cases g ON g.id=c.general_case_id
+          WHERE c.id=?
+        `, [id]));
         return true;
       }
 
       if (req.method === 'PUT') {
         const currentControlled = await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [id]);
         if (!currentControlled) { sendJson(res, 404, { error: 'not_found' }); return true; }
-        const d = normControlled(await readBody(req));
+        const controlledBody = await readBody(req);
+        const d = normControlled(controlledBody);
+        const explicitGeneralCaseId = Number(controlledBody.general_case_id || controlledBody.generalCaseId || 0);
         d.general_case_id = currentControlled.general_case_id;
         await run(dbPath, `
           UPDATE controlled_cases
-          SET case_number=?, plaintiff=?, defendant=?, subject=?, representative=?, result=?,
+          SET case_number=?, plaintiff=?, defendant=?, category=?, subject=?, subject_address=?, representative=?, result=?,
               court_case_number=?, court=?, general_case_id=COALESCE(?, general_case_id), updated_at=?
           WHERE id=?
         `, [
-          d.case_number, d.plaintiff, d.defendant, d.subject, d.representative, d.result,
+          d.case_number, d.plaintiff, d.defendant, d.category, d.subject, d.subject_address, d.representative, d.result,
           d.court_case_number, d.court, d.general_case_id, new Date().toISOString(), id
         ]);
 
         const saved = await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [id]);
-        await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, {
-          ...(saved?.case_number ? { case_no: saved.case_number } : {}), plaintiff: saved?.plaintiff, defendant: saved?.defendant,
-          claim_subject: saved?.subject, executor: saved?.representative, review_result: saved?.result,
-          court_no: saved?.court_case_number, court: saved?.court, control_flag: 1
-        });
+        const savedCaseNo = normalizeControlledCaseNumberValue(saved.case_number);
+        if (explicitGeneralCaseId && Number(saved?.general_case_id || 0)) {
+          await updateGeneralCaseFromLinkedSection(dbPath, saved.general_case_id, {
+            ...(savedCaseNo ? { case_no: savedCaseNo } : {}), plaintiff: saved?.plaintiff, defendant: saved?.defendant,
+            category: saved?.category, claim_subject: saved?.subject, claim_address: saved?.subject_address,
+            executor: saved?.representative, review_result: saved?.result,
+            court_no: saved?.court_case_number, court: saved?.court, control_flag: 1
+          });
+        }
         sendJson(res, 200, await get(dbPath, 'SELECT * FROM controlled_cases WHERE id=?', [id]));
         return true;
       }
@@ -4230,7 +5437,7 @@ if (meetingsMatchSourcePort) {
 
 
 if (path === '/api/meetings' && req.method === 'GET') {
-  sendJson(res, 200, await all(dbPath, 'SELECT * FROM meetings ORDER BY date_val DESC, time_val DESC, id DESC LIMIT 5000'));
+  sendJson(res, 200, await all(dbPath, `SELECT * FROM meetings ORDER BY ${meetingDateOrderSql('date_val')} DESC, time_val DESC, id DESC LIMIT 5000`));
   return true;
 }
 
@@ -4253,6 +5460,7 @@ if (meetingsMatch) {
     return true;
   }
   if (req.method === 'DELETE') {
+    await run(dbPath, 'DELETE FROM meeting_documents WHERE meeting_id=?', [id]).catch(() => {});
     await run(dbPath, 'DELETE FROM meetings WHERE id=?', [id]);
     sendJson(res, 200, { ok: true });
     return true;
@@ -4292,12 +5500,7 @@ if (path === '/api/municipal-registry' && req.method === 'POST') {
   const result = await run(dbPath, `INSERT INTO registry (pk_number,kvartal,address,fio,property_type,notes,court,court_case_number,stage,court_act_date,court_act_number,court_act,requirements,appeal,execution,collected,review_ready,attachments_json,general_case_id,created_at,updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [d.pk_number,d.kvartal,d.address,d.fio,d.property_type,d.notes,d.court,d.court_case_number,d.stage,d.court_act_date,d.court_act_number,d.court_act || [d.court_act_date,d.court_act_number].filter(Boolean).join(', '),d.requirements,d.appeal,d.execution,d.collected,d.review_ready,d.attachments_json,d.general_case_id,new Date().toISOString(),new Date().toISOString()]);
   const saved = await get(dbPath, 'SELECT * FROM registry WHERE id=?', [result.id]);
-  await updateGeneralCaseFromLinkedSection(dbPath, saved.general_case_id, {
-    ...(saved.pk_number ? { case_no: saved.pk_number } : {}), court_no: saved.court_case_number,
-    court: saved.court, plaintiff: saved.fio, claim_address: saved.address,
-    claim_subject: saved.requirements, executor: saved.execution, review_result: saved.stage,
-    comments: saved.notes, registry_flag: 1
-  });
+  await updateGeneralCaseFromLinkedSection(dbPath, saved.general_case_id, registryGeneralPatch(saved));
   sendJson(res, 201, await get(dbPath, 'SELECT * FROM registry WHERE id=?', [result.id]));
   return true;
 }
@@ -4315,7 +5518,7 @@ if (registryArchiveRestoreMatch && req.method === 'POST') {
     [d.pk_number,d.kvartal,d.address,d.fio,d.property_type,d.notes,d.court,d.court_case_number,d.stage,d.court_act_date,d.court_act_number,d.court_act,d.requirements,d.appeal,d.execution,d.collected,d.review_ready,d.attachments_json,d.general_case_id,new Date().toISOString(),new Date().toISOString()]);
   await run(dbPath, 'DELETE FROM archive WHERE id=? AND table_name=?', [archiveId, 'registry']);
   const restored = await get(dbPath, 'SELECT * FROM registry WHERE id=?', [result.id]);
-  await updateGeneralCaseFromLinkedSection(dbPath, restored?.general_case_id, { registry_flag: 1 });
+  await updateGeneralCaseFromLinkedSection(dbPath, restored?.general_case_id, registryGeneralPatch(restored));
   sendJson(res, 200, await get(dbPath, 'SELECT * FROM registry WHERE id=?', [result.id]));
   return true;
 }
@@ -4350,12 +5553,7 @@ if (registryMatch) {
     await run(dbPath, `UPDATE registry SET pk_number=?, kvartal=?, address=?, fio=?, property_type=?, notes=?, court=?, court_case_number=?, stage=?, court_act_date=?, court_act_number=?, court_act=?, requirements=?, appeal=?, execution=?, collected=?, review_ready=?, attachments_json=?, general_case_id=?, updated_at=? WHERE id=?`,
       [d.pk_number,d.kvartal,d.address,d.fio,d.property_type,d.notes,d.court,d.court_case_number,d.stage,d.court_act_date,d.court_act_number,d.court_act || [d.court_act_date,d.court_act_number].filter(Boolean).join(', '),d.requirements,d.appeal,d.execution,d.collected,d.review_ready,d.attachments_json,d.general_case_id,new Date().toISOString(),id]);
     const saved = await get(dbPath, 'SELECT * FROM registry WHERE id=?', [id]);
-    await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, {
-      ...(saved?.pk_number ? { case_no: saved.pk_number } : {}), court_no: saved?.court_case_number,
-      court: saved?.court, plaintiff: saved?.fio, claim_address: saved?.address,
-      claim_subject: saved?.requirements, executor: saved?.execution, review_result: saved?.stage,
-      comments: saved?.notes, registry_flag: 1
-    });
+    await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, registryGeneralPatch(saved));
     sendJson(res, 200, await get(dbPath, 'SELECT * FROM registry WHERE id=?', [id]));
     return true;
   }
@@ -4416,12 +5614,7 @@ if (path === '/api/emergency-fund' && req.method === 'POST') {
   ]);
 
   const saved = await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [result.id]);
-  await updateGeneralCaseFromLinkedSection(dbPath, saved.general_case_id, {
-    ...(saved.pk_number || saved.pk ? { case_no: saved.pk_number || saved.pk } : {}),
-    court_no: saved.case_number || saved.case_num, court: saved.court, plaintiff: saved.fio,
-    claim_subject: saved.requirements, executor: saved.executors, review_result: saved.stage,
-    comments: saved.notes, emergency_fund_flag: 1
-  });
+  await updateGeneralCaseFromLinkedSection(dbPath, saved.general_case_id, emergencyFundGeneralPatch(saved));
   sendJson(res, 201, await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [result.id]));
   return true;
 }
@@ -4474,7 +5667,7 @@ if (emergencyArchiveRestoreMatch && req.method === 'POST') {
 
   await run(dbPath, 'DELETE FROM archive WHERE id=? AND table_name=?', [archiveId, 'emergency']);
   const restored = await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [result.id]);
-  await updateGeneralCaseFromLinkedSection(dbPath, restored?.general_case_id, { emergency_fund_flag: 1 });
+  await updateGeneralCaseFromLinkedSection(dbPath, restored?.general_case_id, emergencyFundGeneralPatch(restored));
   sendJson(res, 200, await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [result.id]));
   return true;
 }
@@ -4543,12 +5736,7 @@ if (emergencyMatch) {
     ]);
 
     const saved = await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [id]);
-    await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, {
-      ...(saved?.pk_number || saved?.pk ? { case_no: saved.pk_number || saved.pk } : {}),
-      court_no: saved?.case_number || saved?.case_num, court: saved?.court, plaintiff: saved?.fio,
-      claim_subject: saved?.requirements, executor: saved?.executors, review_result: saved?.stage,
-      comments: saved?.notes, emergency_fund_flag: 1
-    });
+    await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, emergencyFundGeneralPatch(saved));
     sendJson(res, 200, await get(dbPath, 'SELECT * FROM emergency_fund WHERE id=?', [id]));
     return true;
   }
@@ -4577,7 +5765,7 @@ if (emergencyMatch) {
         ${whereSql}
         ORDER BY
           CASE WHEN session_date IS NULL OR session_date='' THEN 1 ELSE 0 END,
-          substr(session_date, 7, 4) || '-' || substr(session_date, 4, 2) || '-' || substr(session_date, 1, 2) ASC,
+          substr(session_date, 7, 4) || '-' || substr(session_date, 4, 2) || '-' || substr(session_date, 1, 2) DESC,
           is_date_row DESC,
           COALESCE(time, '') ASC,
           id ASC
@@ -4807,17 +5995,20 @@ if (emergencyMatch) {
       }
       const body = await readBody(req);
       const d = normCalendarTask(body);
+      if (isAdminOnlyCalendarTask(d) && !canCreateAdminCalendarTask(session)) {
+        sendJson(res, 403, { error: 'forbidden' });
+        return true;
+      }
       if (isAssignmentCalendarTask(d)) {
-        if (normalizeRoleLevel(session.role_level) < ROLE_LEVELS.MAIN_ADMIN) {
-          sendJson(res, 403, { error: 'assignment_admin_required' });
-          return true;
-        }
         const executor = await findCalendarAssignmentExecutor(dbPath, body);
-        if (!executor?.full_name) {
+        if (executor?.full_name) {
+          d.user = executor.full_name;
+        } else if (Number(d.meeting_id || 0)) {
+          d.user = session.full_name;
+        } else {
           sendJson(res, 400, { error: 'assignment_executor_required' });
           return true;
         }
-        d.user = executor.full_name;
       } else {
         d.user = session.full_name;
       }
@@ -4840,7 +6031,32 @@ if (emergencyMatch) {
           return true;
         }
       }
+      normalizeMeetingAssignmentCalendarPayload(d);
+      if (String(d.type || '') === CALENDAR_MEETING_ASSIGNMENT_TYPE && (!Number(d.meeting_id || 0) || getMeetingAssignmentMetadataIndex(d) < 0)) {
+        sendJson(res, 400, { error: 'meeting_assignment_source_required' });
+        return true;
+      }
       const now = new Date().toISOString();
+      const existingMeetingAssignment = await findExistingMeetingAssignmentCalendarTask(dbPath, d);
+      if (existingMeetingAssignment?.id) {
+        await run(dbPath, `
+          UPDATE calendar_tasks
+          SET date_str=?, "date"=?, end_date=?, user_name=?, "user"=?, task_type=?, "type"=?, event_scope=?, personal_kind=?,
+              description=?, "desc"=?, time_val=?, "time"=?, end_time=?, court=?, subject=?, assignment=?, note_text=?, private_note=?, metadata_json=?,
+              delegated_to=?, delegated_by=?, delegation_status=?, delegation_source_event_id=?, conflict_override=?, done=?, meeting_id=?, general_case_id=?, schedule_id=?, updated_at=?
+          WHERE id=?
+        `, [
+          d.date, d.date, d.end_date, d.user, d.user, d.type, d.type, d.event_scope, d.personal_kind,
+          d.desc, d.desc, d.time, d.time, d.end_time, d.court, d.subject, d.assignment, d.note_text, d.private_note, d.metadata_json,
+          d.delegated_to, d.delegated_by, d.delegation_status, d.delegation_source_event_id, d.conflict_override, d.done, d.meeting_id, d.general_case_id, d.schedule_id,
+          now, existingMeetingAssignment.id
+        ]);
+        const saved = await get(dbPath, 'SELECT * FROM calendar_tasks WHERE id=?', [existingMeetingAssignment.id]);
+        await syncMeetingProtocolTaskFromCalendar(dbPath, saved);
+        await dedupeMeetingAssignmentCalendarTasks(dbPath, saved?.meeting_id, saved?.id);
+        sendJson(res, 200, saved);
+        return true;
+      }
       const result = await run(dbPath, `
         INSERT INTO calendar_tasks (
           date_str, "date", end_date, user_name, "user", task_type, "type", event_scope, personal_kind,
@@ -4855,7 +6071,10 @@ if (emergencyMatch) {
         now, now
       ]);
 
-      sendJson(res, 201, await get(dbPath, 'SELECT * FROM calendar_tasks WHERE id=?', [result.id]));
+      const saved = await get(dbPath, 'SELECT * FROM calendar_tasks WHERE id=?', [result.id]);
+      await syncMeetingProtocolTaskFromCalendar(dbPath, saved);
+      await dedupeMeetingAssignmentCalendarTasks(dbPath, saved?.meeting_id, saved?.id);
+      sendJson(res, 201, saved);
       return true;
     }
 
@@ -4912,7 +6131,14 @@ if (emergencyMatch) {
 
       if (req.method === 'PUT') {
         const d = normCalendarTask(await readBody(req));
+        const existingType = String(existing.task_type || existing.type || '');
+        if (isAdminOnlyCalendarTask(d) && String(d.type || '') !== existingType && !canCreateAdminCalendarTask(session)) {
+          sendJson(res, 403, { error: 'forbidden' });
+          return true;
+        }
         d.user = existing.user_name || existing.user || session.full_name;
+        if (!d.meeting_id) d.meeting_id = existing.meeting_id || null;
+        if ((!d.metadata_json || d.metadata_json === '{}') && existing.metadata_json) d.metadata_json = existing.metadata_json;
         if (!d.schedule_id) d.schedule_id = existing.schedule_id || null;
         if (d.schedule_id) {
           const linkedSchedule = await get(dbPath, 'SELECT * FROM court_schedule WHERE id=? AND COALESCE(is_date_row,0)=0', [d.schedule_id]);
@@ -4933,6 +6159,11 @@ if (emergencyMatch) {
             return true;
           }
         }
+        normalizeMeetingAssignmentCalendarPayload(d);
+        if (String(d.type || '') === CALENDAR_MEETING_ASSIGNMENT_TYPE && (!Number(d.meeting_id || 0) || getMeetingAssignmentMetadataIndex(d) < 0)) {
+          sendJson(res, 400, { error: 'meeting_assignment_source_required' });
+          return true;
+        }
         await run(dbPath, `
           UPDATE calendar_tasks
           SET date_str=?, "date"=?, end_date=?, user_name=?, "user"=?, task_type=?, "type"=?, event_scope=?, personal_kind=?,
@@ -4946,6 +6177,8 @@ if (emergencyMatch) {
           new Date().toISOString(), id
         ]);
         const saved = await get(dbPath, 'SELECT * FROM calendar_tasks WHERE id=?', [id]);
+        await syncMeetingProtocolTaskFromCalendar(dbPath, saved);
+        await dedupeMeetingAssignmentCalendarTasks(dbPath, saved?.meeting_id, saved?.id);
         await updateGeneralCaseFromLinkedSection(dbPath, saved?.general_case_id, {
           court: saved?.court, claim_subject: saved?.subject
         });
@@ -5009,6 +6242,10 @@ if (emergencyMatch) {
     }
     if (err?.code === 'REPORT_UNSUPPORTED_TYPE') {
       sendJson(res, 415, { error: 'unsupported_file_type', allowed: ['pdf', 'doc', 'docx', 'xls', 'xlsx'], message: err.message });
+      return true;
+    }
+    if (err?.code === 'GENERAL_CASE_NOT_FOUND') {
+      sendJson(res, 400, { error: 'general_case_not_found', message: err.message });
       return true;
     }
     if (err?.code === 'REPORT_FILE_TOO_LARGE') {

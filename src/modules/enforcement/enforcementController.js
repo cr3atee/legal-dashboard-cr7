@@ -1,10 +1,13 @@
 import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const COLOR_STORAGE_KEYS = {
   material: 'enforcementMaterialColor',
   nonMaterial: 'enforcementNonMaterialColor'
 };
+const ENFORCEMENT_VIEW_KEY = 'enforcementViewMode';
+const ENFORCEMENT_VIEW_SECTION = 'enforcement';
 
 let state = {
   initialized: false,
@@ -12,7 +15,7 @@ let state = {
   archived: false,
   productionCharacter: '',
   characterFilter: 'all',
-  viewMode: localStorage.getItem('enforcementViewMode') || 'cards',
+  viewMode: loadEnforcementViewMode(),
   currentId: null,
   rows: [],
   filteredRows: [],
@@ -35,6 +38,7 @@ const searchableFields = [
 export function initEnforcementPage() {
   if (state.initialized) return;
   state.initialized = true;
+  state.viewMode = loadEnforcementViewMode();
 
   document.addEventListener('click', event => {
     const modeButton = event.target.closest('[data-enforcement-mode]');
@@ -200,6 +204,8 @@ export function initEnforcementPage() {
   window.addEventListener('enforcement:reload', loadEnforcement);
   window.addEventListener('app:view-changed', event => {
     if (event.detail?.viewId === 'enforcement') {
+      state.viewMode = loadEnforcementViewMode();
+      syncViewMode();
       showModeDialog();
     }
   });
@@ -510,9 +516,13 @@ function renderModeButtons() {
   });
 }
 
+function loadEnforcementViewMode() {
+  return loadUserViewModePreference(ENFORCEMENT_VIEW_SECTION, 'cards', ENFORCEMENT_VIEW_KEY);
+}
+
 function setViewMode(mode) {
   state.viewMode = mode === 'cards' ? 'cards' : 'table';
-  localStorage.setItem('enforcementViewMode', state.viewMode);
+  state.viewMode = saveUserViewModePreference(ENFORCEMENT_VIEW_SECTION, state.viewMode, 'cards');
   syncViewMode();
 }
 

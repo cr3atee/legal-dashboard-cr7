@@ -1,8 +1,9 @@
-const sqlite3 = require('sqlite3').verbose();
+ const sqlite3 = require('sqlite3').verbose();
 const REPORT_CATEGORIES = require('./reportCategories.cjs');
 
 const schemaReady = new Map();
-const BOOTSTRAP_KEY = 'report_event_ledger_bootstrap_v3';
+const BOOTSTRAP_KEY = 'report_event_ledger_bootstrap_v6';
+const UNASSIGNED_CASES_RESULT_LABEL = 'Не назначенные дела';
 const MARKERS = [
   ['control_flag', 'Контрольное дело'],
   ['review_show_flag', 'Отзыв показать'],
@@ -180,11 +181,45 @@ async function upsertEvent(dbPath, event) {
   ]);
 }
 
+async function registerEvent(dbPath, event = {}) {
+  if (event.event_type !== 'case') {
+    await upsertEvent(dbPath, event);
+    return;
+  }
+
+  const sourceMatch = String(event.source_key || '').match(/^case:(\d+)$/);
+  const caseId = Number(event.metadata?.general_case_id || sourceMatch?.[1] || 0);
+  const row = caseId
+    ? await get(dbPath, 'SELECT * FROM general_cases WHERE id=?', [caseId]).catch(() => null)
+      || await get(dbPath, 'SELECT * FROM general_cases_archive WHERE source_id=? ORDER BY id DESC LIMIT 1', [caseId]).catch(() => null)
+    : null;
+
+  if (!row) {
+    await upsertEvent(dbPath, event);
+    return;
+  }
+
+  const suppliedMetadata = parseJson(event.metadata, {});
+  await upsertEvent(dbPath, {
+    ...event,
+    event_date: row.registration_date || row.created_at || row.archived_at || event.event_date,
+    employee: row.executor || event.employee,
+    category: row.category || event.category,
+    subject: row.claim_subject || event.subject,
+    metadata: {
+      ...suppliedMetadata,
+      ...caseMetadata(row, suppliedMetadata.prosecutor_claim_flag)
+    }
+  });
+}
+
 function caseMetadata(row, prosecutorFlag) {
   return {
     general_case_id: Number(row.source_id || row.id || 0),
     case_no: row.case_no || '',
     court_no: row.court_no || '',
+    court: row.court || '',
+    review_result: row.review_result || '',
     control_flag: flag(row.control_flag),
     attendance_flag: flag(row.attendance_flag),
     review_show_flag: flag(row.review_show_flag),
@@ -203,7 +238,7 @@ async function bootstrapCases(dbPath, rows, extraFlags) {
   for (const row of rows) {
     const caseId = Number(row.source_id || row.id || 0);
     if (!caseId) continue;
-    const eventDate = row.created_at || row.registration_date || row.archived_at || new Date().toISOString();
+    const eventDate = row.registration_date || row.created_at || row.archived_at || new Date().toISOString();
     const prosecutorFlag = extraFlags.get(caseId) || 0;
     await upsertEvent(dbPath, {
       event_type: 'case',
@@ -318,6 +353,28 @@ function categoryRows(caseRows) {
     .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category, 'ru'));
 }
 
+function disputeResultRows(caseRows) {
+  const map = new Map();
+  for (const row of caseRows) {
+    const metadata = parseJson(row.metadata_json, {});
+    const result = normalizeDisputeResultLabel(metadata.review_result);
+    const item = map.get(result) || { result, count: 0 };
+    item.count += 1;
+    map.set(result, item);
+  }
+  const total = caseRows.length || 1;
+  return [...map.values()].map(row => ({ ...row, share: row.count / total * 100 }))
+    .sort((a, b) => b.count - a.count || a.result.localeCompare(b.result, 'ru'));
+}
+
+function normalizeDisputeResultLabel(value) {
+  const text = String(value || '').trim();
+  if (!text) return UNASSIGNED_CASES_RESULT_LABEL;
+  return text.toLocaleLowerCase('ru-RU') === 'результат не указан'
+    ? UNASSIGNED_CASES_RESULT_LABEL
+    : text;
+}
+
 function markerRows(caseRows) {
   const counts = new Map(MARKERS.map(([, label]) => [label, 0]));
   for (const row of caseRows) {
@@ -332,7 +389,7 @@ function markerRows(caseRows) {
 async function syncCaseEvents(dbPath, row, prosecutorFlag = 0) {
   const caseId = Number(row?.source_id || row?.id || 0);
   if (!caseId) return;
-  const eventDate = row.created_at || row.registration_date || row.archived_at || new Date().toISOString();
+  const eventDate = row.registration_date || row.created_at || row.archived_at || new Date().toISOString();
   await upsertEvent(dbPath, {
     event_type: 'case',
     source_key: `case:${caseId}`,
@@ -492,6 +549,7 @@ async function summary(dbPath, { year, quarter, reportDate, scopeNames }) {
     executor_report: executorRows(cases, ytdCases),
     monthly_inflow: monthlyInflowRows(cases, year, quarter),
     category_subject_rows: categoryRows(cases),
+    dispute_result_rows: disputeResultRows(cases),
     marker_distribution: markers,
     department_totals: {
       hearings: currentCounters.hearings,
@@ -525,7 +583,7 @@ module.exports = {
   ensureSchema,
   all,
   get,
-  registerEvent: upsertEvent,
+  registerEvent,
   syncCaseEvents,
   registerHearing,
   deleteHearing,

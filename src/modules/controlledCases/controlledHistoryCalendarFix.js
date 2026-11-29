@@ -72,7 +72,7 @@ async function repairLegacyControlledHistoryTasks() {
   const user = getCurrentUserName();
   if (!user) return;
 
-  const rows = await dbApi.getCalendarTasks({ user }).catch(() => []);
+  const rows = await dbApi.getCalendarTasks({ user, loading: false }).catch(() => []);
   for (const row of rows) {
     const metadata = parseMetadata(row.metadata_json || row.metadata || '{}');
     if (metadata.source !== 'controlled_history') continue;

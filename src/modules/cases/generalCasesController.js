@@ -2,10 +2,12 @@ import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
 import { getCurrentUserName } from '../../auth/session.js';
 import { BARNAUL_ADDRESS_SUGGESTIONS } from '../../data/barnaulAddressSuggestions.js';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const GENERAL_CASE_COLORS_KEY = 'legal-dashboard-general-case-status-colors-v1';
 const DEFAULT_CASE_COLORS = { control: '#8b5cf6', attendance: '#ef4444', review: '#0284c7', emergency: '#f97316', registry: '#14b8a6' };
 const GENERAL_CASE_VIEW_KEY = 'legal-dashboard-general-cases-view-mode-v1';
+const GENERAL_CASE_VIEW_SECTION = 'general-cases';
 const GENERAL_CASE_COMMENTS_VIEWED_KEY = 'legal-dashboard-general-comments-viewed-v1';
 const GENERAL_CASE_APPEAL_INTENT_HANDLED_KEY = 'legal-dashboard-general-appeal-intent-handled-v1';
 const PROCEDURAL_POSITION_OPTIONS = [
@@ -67,6 +69,9 @@ let state = {
   pageSize: 25,
   viewMode: loadGeneralCasesViewMode(),
   colors: loadGeneralCaseColors(),
+  disputeCategories: DISPUTE_CATEGORY_OPTIONS.slice(),
+  disputeCategoriesLoaded: false,
+  claimSubjectOptionsByCategory: new Map(),
   appealActTypes: FALLBACK_APPEAL_ACT_TYPES.slice(),
   appealTypes: APPEAL_TYPE_DEFINITIONS.map(item => ({ ...item, system_flag: 1 })),
   currentDialogCaseId: 0,
@@ -137,6 +142,7 @@ let generalMiniDialogBusy = false;
 export function initGeneralCasesPage() {
   if (state.initialized) return;
   state.initialized = true;
+  state.viewMode = loadGeneralCasesViewMode();
 
   const previewDialog = document.querySelector('[data-general-document-preview]');
   previewDialog?.addEventListener('cancel', event => {
@@ -411,9 +417,16 @@ export function initGeneralCasesPage() {
       window.__gcTimer = setTimeout(applySearchAndRender, 180);
     }
 
-    if (event.target.matches('[data-general-claim-subject]')) {
+    if (
+      event.target.matches('[data-general-claim-subject]') &&
+      String(event.target.tagName || '').toUpperCase() !== 'SELECT'
+    ) {
       syncClaimSubjectAddressField(event.target);
       renderClaimSubjectAddressSuggestions(event.target);
+    }
+
+    if (event.target.matches('[data-general-form] [name="category"]')) {
+      refreshGeneralClaimSubjectOptions(event.target.form, { clearInvalid: true, force: true });
     }
 
     if (event.target.matches('[data-general-type-filter]')) {
@@ -495,6 +508,10 @@ export function initGeneralCasesPage() {
       handleJudicialActDateChange(event.target);
     }
 
+    if (event.target.matches('[data-general-form] [name="category"]')) {
+      refreshGeneralClaimSubjectOptions(event.target.form, { clearInvalid: true, force: true });
+    }
+
     if (event.target.matches('[data-general-motivated-date]')) {
       handleMotivatedDecisionDateChange(event.target);
     }
@@ -557,6 +574,12 @@ export function initGeneralCasesPage() {
   });
 
   window.addEventListener('general-cases:reload', loadGeneralCases);
+  window.addEventListener('app:view-changed', event => {
+    if (event.detail?.viewId === 'cases') {
+      state.viewMode = loadGeneralCasesViewMode();
+      loadGeneralCases();
+    }
+  });
 
   fillDatalists();
   checkDb();
@@ -674,9 +697,11 @@ async function checkDb() {
 }
 
 async function fillDatalists() {
-  fill('courtsList', 'court');
-  fill('caseCategoriesList', 'case_category');
-  fill('executorsList', 'representatives');
+  await Promise.all([
+    fill('courtsList', 'court'),
+    fill('executorsList', 'representatives'),
+    loadDisputeCategoryOptions()
+  ]);
   try {
     state.appealActTypes = uniqueAppealActTypes(await dbApi.getOptions('appeal_act_type'));
   } catch {
@@ -700,6 +725,152 @@ async function fill(id, category) {
   } catch {
     node.innerHTML = '';
   }
+}
+
+async function loadDisputeCategoryOptions() {
+  try {
+    const values = await dbApi.getOptions('case_category');
+    state.disputeCategories = uniqueOptionValues(values.length ? values : DISPUTE_CATEGORY_OPTIONS);
+    state.disputeCategoriesLoaded = true;
+  } catch {
+    state.disputeCategories = DISPUTE_CATEGORY_OPTIONS.slice();
+    state.disputeCategoriesLoaded = false;
+  }
+  state.claimSubjectOptionsByCategory = new Map();
+  populateGeneralDisputeCategoryControls();
+  await refreshGeneralClaimSubjectOptions(document.querySelector('[data-general-form]'), { clearInvalid: false });
+}
+
+function populateGeneralDisputeCategoryControls() {
+  const form = document.querySelector('[data-general-form]');
+  const select = form?.elements?.category;
+  if (select) {
+    const current = String(select.value || '').trim();
+    const values = uniqueOptionValues([current, ...state.disputeCategories]);
+    select.innerHTML = ['<option value="">Не выбрано</option>']
+      .concat(values.map(value => `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`))
+      .join('');
+    select.value = values.includes(current) ? current : '';
+  }
+
+  const list = document.getElementById('caseCategoriesList');
+  if (list) list.innerHTML = state.disputeCategories.map(value => `<option value="${escapeHtml(value)}"></option>`).join('');
+
+  const filter = document.querySelector('[data-general-dispute-category-filter]');
+  if (filter) {
+    const current = filter.value || state.disputeCategoryFilter || 'all';
+    filter.innerHTML = ['<option value="all">Все категории</option>']
+      .concat(state.disputeCategories.map(value => `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`))
+      .join('');
+    filter.value = state.disputeCategories.some(value => value === current) ? current : 'all';
+    state.disputeCategoryFilter = filter.value || 'all';
+  }
+}
+
+function ensureGeneralDisputeCategoryValue(select, value) {
+  const text = String(value || '').trim();
+  if (!select || !text) return;
+  if (![...select.options].some(option => option.value === text)) {
+    select.add(new Option(text, text));
+  }
+  select.value = text;
+}
+
+function ensureGeneralClaimSubjectsDatalist(form = document.querySelector('[data-general-form]')) {
+  const input = form?.elements?.claim_subject;
+  if (!input) return null;
+  if (String(input.tagName || '').toUpperCase() === 'SELECT') return input;
+  let list = document.getElementById('claimSubjectsList');
+  if (!list) {
+    list = document.createElement('datalist');
+    list.id = 'claimSubjectsList';
+    form.append(list);
+  }
+  input.setAttribute('list', 'claimSubjectsList');
+  return list;
+}
+
+async function refreshGeneralClaimSubjectOptions(form = document.querySelector('[data-general-form]'), { clearInvalid = false, force = false } = {}) {
+  const control = ensureGeneralClaimSubjectsDatalist(form);
+  const category = String(form?.elements?.category?.value || '').trim();
+  const input = form?.elements?.claim_subject;
+  if (!control || !input) return [];
+  const currentSubject = splitClaimSubjectAndAddress(input.value).subject;
+  if (!category) {
+    setGeneralClaimSubjectOptions(control, [], currentSubject);
+    return [];
+  }
+
+  const key = normalizeOptionKey(category);
+  let values = force ? null : state.claimSubjectOptionsByCategory.get(key);
+  if (!values) {
+    values = uniqueOptionValues(await dbApi.getOptions('claim_subject', { parent_category: category, loading: false }).catch(() => []));
+    state.claimSubjectOptionsByCategory.set(key, values);
+  }
+  setGeneralClaimSubjectOptions(control, values, currentSubject);
+  if (clearInvalid) clearInvalidGeneralClaimSubject(form, values);
+  return values;
+}
+
+function setGeneralClaimSubjectOptions(control, values = [], currentValue = '') {
+  const current = String(currentValue || '').trim();
+  if (String(control?.tagName || '').toUpperCase() === 'SELECT') {
+    const optionValues = uniqueOptionValues([current, ...values]);
+    control.innerHTML = ['<option value="">Не выбрано</option>']
+      .concat(optionValues.map(value => `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`))
+      .join('');
+    control.value = optionValues.some(value => value === current) ? current : '';
+    return;
+  }
+
+  control.innerHTML = values.map(value => `<option value="${escapeHtml(value)}"></option>`).join('');
+}
+
+function clearInvalidGeneralClaimSubject(form, values) {
+  const input = form?.elements?.claim_subject;
+  if (!input) return;
+  const split = splitClaimSubjectAndAddress(input.value);
+  if (!split.subject) return;
+  if (values.some(value => normalizeOptionKey(value) === normalizeOptionKey(split.subject))) return;
+  if (String(input.tagName || '').toUpperCase() === 'SELECT') {
+    input.value = '';
+    return;
+  }
+  input.value = split.address ? `, ${split.address}` : '';
+  syncClaimSubjectAddressField(input);
+}
+
+function validateGeneralClaimSubjectChoice(category, subject) {
+  const cleanCategory = String(category || '').trim();
+  const cleanSubject = String(subject || '').trim();
+  if (!cleanCategory || !cleanSubject) return '';
+  const values = state.claimSubjectOptionsByCategory.get(normalizeOptionKey(cleanCategory));
+  if (!values) return '';
+  if (!values.length) return 'Для выбранной категории спора сначала создайте предмет спора в справочнике.';
+  return values.some(value => normalizeOptionKey(value) === normalizeOptionKey(cleanSubject))
+    ? ''
+    : 'Выберите предмет спора из справочника выбранной категории.';
+}
+
+function isKnownDisputeCategory(value) {
+  const text = String(value || '').trim();
+  if (!text) return false;
+  if (!state.disputeCategoriesLoaded) return true;
+  return state.disputeCategories.some(item => normalizeOptionKey(item) === normalizeOptionKey(text));
+}
+
+function uniqueOptionValues(values = []) {
+  const map = new Map();
+  values.forEach(raw => {
+    const value = String(raw || '').trim();
+    const key = normalizeOptionKey(value);
+    if (value && !map.has(key)) map.set(key, value);
+  });
+  return [...map.values()].sort((a, b) => a.localeCompare(b, 'ru'));
+}
+
+function normalizeOptionKey(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').replace(/ё/g, 'е').toLocaleLowerCase('ru-RU');
 }
 
 function normalizeAppealActType(value) {
@@ -856,6 +1027,7 @@ function isBarnaulLocality(value) {
 }
 
 function syncClaimSubjectAddressField(input) {
+  if (String(input?.tagName || '').toUpperCase() === 'SELECT') return;
   const form = input?.closest?.('form');
   const addressInput = form?.elements?.claim_address;
   if (!addressInput) return;
@@ -1028,13 +1200,11 @@ function saveGeneralCaseColors() {
 }
 
 function loadGeneralCasesViewMode() {
-  const saved = localStorage.getItem(GENERAL_CASE_VIEW_KEY);
-  return saved === 'table' ? 'table' : 'cards';
+  return loadUserViewModePreference(GENERAL_CASE_VIEW_SECTION, 'cards', GENERAL_CASE_VIEW_KEY);
 }
 
 function setGeneralCasesViewMode(mode) {
-  state.viewMode = mode === 'table' ? 'table' : 'cards';
-  localStorage.setItem(GENERAL_CASE_VIEW_KEY, state.viewMode);
+  state.viewMode = saveUserViewModePreference(GENERAL_CASE_VIEW_SECTION, mode, 'cards');
   renderCards();
 }
 
@@ -1818,6 +1988,12 @@ function openGeneralRelatedDestination(row, destination) {
   if (destination.key === 'registry') {
     window.setTimeout(() => {
       window.dispatchEvent(new CustomEvent('registry:open-general-case', { detail: { generalCaseId: row.id } }));
+    }, 220);
+  }
+
+  if (destination.key === 'control') {
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('controlled:open-general-case', { detail: { generalCaseId: row.id } }));
     }, 220);
   }
 }
@@ -2685,9 +2861,12 @@ function openDialogCore(row = null) {
       form.elements[field].value = row?.[field] || '';
     }
   });
+  ensureGeneralDisputeCategoryValue(form.elements.category, row?.category || '');
   if (form.elements.claim_subject) {
-    form.elements.claim_subject.value = formatClaimSubjectWithAddress(row?.claim_subject, row?.claim_address);
+    form.elements.claim_subject.value = row?.claim_subject || '';
   }
+  if (form.elements.claim_address) form.elements.claim_address.value = row?.claim_address || '';
+  refreshGeneralClaimSubjectOptions(form, { clearInvalid: false });
   ensureReviewResultOption(form.elements.review_result, row?.review_result || '');
 
   const appealRows = parseAppeals(row?.appeals_json);
@@ -2748,9 +2927,12 @@ function openDialogDomFallback(row = null, cause = null) {
   ];
 
   fields.forEach(field => setGeneralFormValue(form, field, row?.[field] || ''));
+  ensureGeneralDisputeCategoryValue(form.elements.category, row?.category || '');
   if (form.elements.claim_subject) {
-    form.elements.claim_subject.value = formatClaimSubjectWithAddress(row?.claim_subject, row?.claim_address);
+    form.elements.claim_subject.value = row?.claim_subject || '';
   }
+  if (form.elements.claim_address) form.elements.claim_address.value = row?.claim_address || '';
+  refreshGeneralClaimSubjectOptions(form, { clearInvalid: false });
   ensureReviewResultOption(form.elements.review_result, row?.review_result || '');
 
   const reviewShow = form.elements.review_show_flag;
@@ -3015,7 +3197,14 @@ function returnToSourceView() {
 
 
 async function saveCase(form) {
-  const data = collectGeneralCaseFormData(form);
+  let data;
+  try {
+    await refreshGeneralClaimSubjectOptions(form, { clearInvalid: false, force: true });
+    data = collectGeneralCaseFormData(form);
+  } catch (error) {
+    await showGeneralAlert(error.message || 'Проверьте заполнение карточки.', { title: 'Сохранение дела' });
+    return;
+  }
   const previousRow = data.id
     ? state.rows.find(row => Number(row.id) === Number(data.id))
     : null;
@@ -3218,8 +3407,10 @@ function collectGeneralCaseFormData(form) {
   const data = Object.fromEntries(new FormData(form).entries());
   const subjectAndAddress = splitClaimSubjectAndAddress(data.claim_subject);
   data.claim_subject = subjectAndAddress.subject;
-  data.claim_address = subjectAndAddress.address;
-  if (!DISPUTE_CATEGORY_OPTIONS.includes(data.category || '')) data.category = '';
+  data.claim_address = String(data.claim_address || '').trim() || subjectAndAddress.address;
+  if (!isKnownDisputeCategory(data.category)) data.category = '';
+  const claimSubjectError = validateGeneralClaimSubjectChoice(data.category, data.claim_subject);
+  if (claimSubjectError) throw new Error(claimSubjectError);
   if (!PROCEDURAL_POSITION_OPTIONS.includes(data.procedural_position || '')) data.procedural_position = '';
   data.review_show_flag = form.elements.review_show_flag?.checked ? 1 : 0;
   data.emergency_fund_flag = form.elements.emergency_fund_flag?.checked ? 1 : 0;
@@ -3264,15 +3455,17 @@ async function syncEmergencyFundFromGeneral(savedCase, data) {
     pk: savedCase.case_no || data.case_no || '',
     fio: savedCase.plaintiff || data.plaintiff || data.defendant || '',
     prosecutor: String(savedCase.procedural_position || data.procedural_position || '').toLowerCase().includes('прокурор') ? (savedCase.plaintiff || data.plaintiff || '') : '',
+    address: savedCase.claim_address || data.claim_address || '',
     requirements: savedCase.claim_subject || data.claim_subject || '',
     court: savedCase.court || data.court || '',
     case_number: savedCase.court_no || data.court_no || '',
     case_num: savedCase.court_no || data.court_no || '',
+    judicial_act_date: savedCase.judicial_act_date_first || data.judicial_act_date_first || '',
     stage: savedCase.review_result || data.review_result || '',
     notes: savedCase.comments || data.comments || '',
+    executors: savedCase.executor || data.executor || '',
     review_ready: Number(savedCase.review_show_flag || data.review_show_flag || 0),
-    kvartal: existing?.kvartal || getQuarterTextFromRuDate(savedCase.registration_date || data.registration_date || getTodayRu()),
-    address: existing?.address || '',
+    kvartal: getQuarterTextFromRuDate(savedCase.registration_date || data.registration_date || getTodayRu()),
     district: existing?.district || '',
     sum_claim: existing?.sum_claim || '',
     claim_amount: existing?.claim_amount || existing?.sum_claim || '',
@@ -3301,24 +3494,29 @@ async function syncMunicipalRegistryFromGeneral(savedCase, data) {
     ? existingRows.find(row => Number(row.general_case_id || 0) === generalCaseId)
     : null;
 
+  const courtCaseNumber = savedCase.court_no || data.court_no || '';
+  const courtActDate = savedCase.judicial_act_date_first || data.judicial_act_date_first || '';
   const payload = {
     ...(existing || {}),
     general_case_id: generalCaseId,
-    pk_number: savedCase.case_no || data.case_no || existing?.pk_number || '',
-    kvartal: existing?.kvartal || getQuarterTextFromRuDate(savedCase.registration_date || data.registration_date || getTodayRu()),
-    address: existing?.address || savedCase.claim_address || data.claim_address || '',
-    fio: existing?.fio || savedCase.plaintiff || data.plaintiff || savedCase.defendant || data.defendant || '',
+    pk_number: savedCase.case_no || data.case_no || '',
+    kvartal: getQuarterTextFromRuDate(savedCase.registration_date || data.registration_date || getTodayRu()),
+    address: savedCase.claim_address || data.claim_address || '',
+    fio: savedCase.plaintiff || data.plaintiff || savedCase.defendant || data.defendant || '',
     property_type: existing?.property_type || '',
-    notes: existing?.notes || savedCase.comments || data.comments || '',
-    court: savedCase.court || data.court || existing?.court || '',
-    stage: savedCase.review_result || data.review_result || existing?.stage || '',
-    court_act_date: savedCase.judicial_act_date_first || data.judicial_act_date_first || existing?.court_act_date || '',
-    court_act_number: existing?.court_act_number || savedCase.court_no || data.court_no || '',
-    court_act: existing?.court_act || '',
-    requirements: existing?.requirements || savedCase.claim_subject || data.claim_subject || '',
+    notes: savedCase.comments || data.comments || '',
+    court: savedCase.court || data.court || '',
+    court_case_number: courtCaseNumber,
+    stage: savedCase.review_result || data.review_result || '',
+    court_act_date: courtActDate,
+    court_act_number: courtCaseNumber,
+    court_act: [courtActDate, courtCaseNumber].filter(Boolean).join(', ') || existing?.court_act || '',
+    requirements: savedCase.claim_subject || data.claim_subject || '',
     appeal: existing?.appeal || '',
-    execution: existing?.execution || savedCase.executor || data.executor || '',
-    collected: existing?.collected || ''
+    execution: savedCase.executor || data.executor || '',
+    collected: existing?.collected || '',
+    review_ready: Number(savedCase.review_show_flag || data.review_show_flag || 0),
+    attachments_json: existing?.attachments_json || ''
   };
 
   if (existing?.id) await dbApi.updateMunicipalRegistry(existing.id, payload);
@@ -4849,7 +5047,7 @@ function openCasePlanInCalendar() {
   const id = Number(form?.elements.id?.value || 0);
   if (!id) { showGeneralAlert('Сначала сохраните карточку дела.', { title: 'План и заметки' }); return; }
   const row = state.rows.find(item => Number(item.id) === id) || collectGeneralCaseFormData(form);
-  closeGeneralDialog();
+  closeDialog();
   if (typeof window.openView === 'function') window.openView('calendar');
   setTimeout(() => window.dispatchEvent(new CustomEvent('calendar:create-for-case', { detail: { case: { ...row, id } } })), 180);
 }

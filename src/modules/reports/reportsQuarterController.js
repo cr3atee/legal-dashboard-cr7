@@ -3,6 +3,7 @@ import { dbApi } from '../../api/dbApi.js';
 let initialized = false;
 let refreshTimer = 0;
 let requestVersion = 0;
+const UNASSIGNED_CASES_RESULT_LABEL = 'Не назначенные дела';
 
 export function initReportsQuarterController() {
   if (initialized) return;
@@ -82,6 +83,7 @@ function renderQuarter(root, data) {
   renderInflow(root, data);
   renderTotals(root, data);
   renderExecutors(root, data);
+  renderDisputeResultChart(root, data);
   renderStructure(root, data, period);
 }
 
@@ -157,6 +159,65 @@ function renderExecutors(root, data) {
     : '<tr><td colspan="4"><div class="reports-empty reports-empty-wide">Нет созданных дел у выбранных исполнителей за выбранный период.</div></td></tr>';
 }
 
+function renderDisputeResultChart(root, data) {
+  const node = root.querySelector('[data-reports-dispute-result-chart]');
+  if (!node) return;
+  const rows = disputeResultRows(data);
+  const total = rows.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const max = Math.max(...rows.map(row => Number(row.count || 0)), 1);
+  node.innerHTML = rows.length ? `
+    <div class="reports-dispute-result-chart-list" role="list">
+      ${rows.map(row => {
+        const count = Number(row.count || 0);
+        const width = Math.max(count ? 8 : 0, Math.round(count / max * 100));
+        const share = total ? count / total * 100 : Number(row.share || 0);
+        return `
+          <div class="reports-dispute-result-bar" role="listitem" style="--dispute-result-width:${width}%; --dispute-result-color:${categoryColor(row.result)}">
+            <span class="reports-dispute-result-name" title="${escapeAttr(row.result)}">${escapeHtml(row.result)}</span>
+            <span class="reports-dispute-result-track" aria-hidden="true"><i></i></span>
+            <b>${formatNumber(count)} (${formatPercent(share)})</b>
+          </div>`;
+      }).join('')}
+    </div>
+  ` : '<div class="reports-empty reports-empty-wide">Нет данных по результатам спора за выбранный период.</div>';
+}
+
+function disputeResultRows(data) {
+  const sourceRows = Array.isArray(data.dispute_result_rows) ? data.dispute_result_rows : [];
+  const map = new Map();
+  sourceRows.forEach(row => {
+    const result = normalizeDisputeResultLabel(row.result || row.name || row.label);
+    const item = map.get(result) || { result, count: 0, share: 0 };
+    item.count += Number(row.count ?? row.value ?? row.quarter_count ?? 0);
+    item.share += Number(row.share ?? row.percent ?? 0);
+    map.set(result, item);
+  });
+  return [...map.values()].filter(row => row.result)
+    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || a.result.localeCompare(b.result, 'ru'));
+}
+
+function normalizeDisputeResultLabel(value) {
+  const text = String(value || '').trim();
+  if (!text) return UNASSIGNED_CASES_RESULT_LABEL;
+  return text.toLocaleLowerCase('ru-RU') === 'результат не указан'
+    ? UNASSIGNED_CASES_RESULT_LABEL
+    : text;
+}
+
+function categoryColor(category) {
+  const key = String(category || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
+  const fixed = {
+    'выморочка': '#7C3AED',
+    'отзыв показать': '#0D9488',
+    'аварийный фонд': '#EA580C',
+  };
+  if (fixed[key]) return fixed[key];
+  const palette = ['#2563EB', '#16A34A', '#DB2777', '#9333EA', '#0891B2', '#CA8A04', '#4F46E5', '#DC2626'];
+  let hash = 0;
+  for (const char of key) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
+  return palette[Math.abs(hash) % palette.length];
+}
+
 function renderStructure(root, data, period) {
   const chart = root.querySelector('[data-reports-structure-chart]');
   const rowsNode = root.querySelector('[data-reports-structure-rows]');
@@ -213,6 +274,9 @@ function formatDynamics(value) {
   if (value == null) return '—';
   const number = Number(value || 0);
   return `${number > 0 ? '+' : ''}${number}%`;
+}
+function escapeAttr(value) {
+  return escapeHtml(value).replaceAll('`', '&#096;');
 }
 function escapeHtml(value) {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');

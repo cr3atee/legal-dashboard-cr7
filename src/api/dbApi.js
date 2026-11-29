@@ -173,13 +173,14 @@ async function registerCaseMetrics(saved, prepared) {
   await registerMetricEvent({
     event_type: 'case',
     source_key: `case:${id}`,
-    event_date: saved?.created_at || prepared.payload.created_at || prepared.payload.registration_date || new Date().toISOString(),
+    event_date: saved?.registration_date || prepared.payload.registration_date || saved?.created_at || prepared.payload.created_at || new Date().toISOString(),
     employee: saved?.executor || prepared.payload.executor || '',
     category: saved?.category || prepared.payload.category || '',
     subject: saved?.claim_subject || prepared.payload.claim_subject || '',
     metadata: {
       general_case_id: id,
       case_no: saved?.case_no || prepared.payload.case_no || '',
+        review_result: saved?.review_result || prepared.payload.review_result || '',
       control_flag: Number(prepared.payload.control_flag || 0),
       attendance_flag: Number(prepared.payload.attendance_flag || 0),
       review_show_flag: Number(prepared.payload.review_show_flag || 0),
@@ -252,28 +253,37 @@ export const dbApi = {
   getCurrentSession: () => request('/api/auth/me'),
   login: password => request('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
   logout: () => request('/api/auth/logout', { method: 'POST', body: '{}' }),
-  getOptions: category => request(`/api/options?category=${encodeURIComponent(category)}`),
-  getUsers: () => request('/api/users'),
-  getCalendarUsers: () => request('/api/calendar-users'),
+  getOptions: (category, options = {}) => {
+    const query = new URLSearchParams({ category });
+    const requestOptions = { ...options };
+    ['parent_id', 'category_id', 'parent_category', 'case_category'].forEach(key => {
+      const value = requestOptions[key];
+      if (value !== undefined && value !== null && value !== '') query.set(key, value);
+      delete requestOptions[key];
+    });
+    return request(`/api/options?${query.toString()}`, requestOptions);
+  },
+  getUsers: (options = {}) => request('/api/users', options),
+  getCalendarUsers: (options = {}) => request('/api/calendar-users', options),
   getAdminUsers: () => request('/api/admin/users'),
   createAdminUser: data => request('/api/admin/users', { method: 'POST', body: JSON.stringify(data) }),
   updateAdminUser: (id, data) => request(`/api/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   getAdminOptions: () => request('/api/admin/options'),
   saveAdminOption: data => request('/api/admin/options', { method: 'POST', body: JSON.stringify(data) }),
   deleteAdminOption: id => request(`/api/admin/options/${id}`, { method: 'DELETE' }),
-  getNotifications: () => request('/api/notifications'),
+  getNotifications: (options = {}) => request('/api/notifications', options),
   markNotificationsRead: keys => request('/api/notifications/read', { method: 'POST', body: JSON.stringify({ keys }) }),
 
   getReportsSummary: (params = {}) => request(`/api/reports/summary${reportsQuery(params)}`),
-  getReportMetrics: (params = {}) => request(`/api/report-metrics${reportsQuery(params)}`),
+  getReportMetrics: (params = {}) => request(`/api/reports/summary${reportsQuery(params)}`),
   getReportUsers: () => request('/api/reports/users'),
   getQuarterlyReports: (params = {}) => request(`/api/reports/quarterly${reportsQuery(params)}`),
   uploadQuarterlyReport: data => request('/api/reports/quarterly', { method: 'POST', body: JSON.stringify(data) }),
   downloadQuarterlyReport: id => requestBlob(`/api/reports/quarterly/${id}/download`),
   openQuarterlyReport: id => request(`/api/reports/quarterly/${id}/open`, { method: 'POST', body: '{}' }),
 
-  getGeneralCases: async ({ search = '' } = {}) => mergeCaseExtraFlags(await request(`/api/general-cases${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
-  getArchivedGeneralCases: async ({ search = '' } = {}) => mergeCaseExtraFlags(await request(`/api/general-cases?archived=1${search ? `&search=${encodeURIComponent(search)}` : ''}`), true),
+  getGeneralCases: async ({ search = '', loading, loadingText } = {}) => mergeCaseExtraFlags(await request(`/api/general-cases${search ? `?search=${encodeURIComponent(search)}` : ''}`, { loading, loadingText })),
+  getArchivedGeneralCases: async ({ search = '', loading, loadingText } = {}) => mergeCaseExtraFlags(await request(`/api/general-cases?archived=1${search ? `&search=${encodeURIComponent(search)}` : ''}`, { loading, loadingText }), true),
   createGeneralCase,
   updateGeneralCase,
   saveGeneralCaseExtraFlag: saveCaseExtraFlag,
@@ -293,7 +303,7 @@ export const dbApi = {
     return request(`/api/general-cases/${id}/attendance-hearing`, { method: 'POST', body: JSON.stringify(data) });
   },
 
-  getControlledCases: ({ search = '' } = {}) => request(`/api/controlled-cases${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  getControlledCases: ({ search = '', loading, loadingText } = {}) => request(`/api/controlled-cases${search ? `?search=${encodeURIComponent(search)}` : ''}`, { loading, loadingText }),
   getArchivedControlledCases: () => request('/api/controlled-cases/archive'),
   createControlledCase: data => request('/api/controlled-cases', { method: 'POST', body: JSON.stringify(data) }),
   updateControlledCase: (id, data) => request(`/api/controlled-cases/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -315,6 +325,12 @@ export const dbApi = {
   createMeeting: data => request('/api/meetings', { method: 'POST', body: JSON.stringify(data) }),
   updateMeeting: (id, data) => request(`/api/meetings/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteMeeting: id => request(`/api/meetings/${id}`, { method: 'DELETE' }),
+  getMeetingDocuments: id => request(`/api/meetings/${id}/documents`, { loadingText: 'Загрузка документов...' }),
+  uploadMeetingDocument: (id, data) => request(`/api/meetings/${id}/documents`, { method: 'POST', body: JSON.stringify(data), loadingText: 'Прикрепление документа...' }),
+  deleteMeetingDocument: (meetingId, documentId) => request(`/api/meetings/${meetingId}/documents/${documentId}`, { method: 'DELETE', loadingText: 'Удаление документа...' }),
+  openMeetingDocument: (meetingId, documentId) => request(`/api/meetings/${meetingId}/documents/${documentId}/open`, { method: 'POST', body: '{}', loadingText: 'Открытие документа...' }),
+  getMeetingDocumentsFolder: id => request(`/api/meetings/${id}/documents/folder`, { loadingText: 'Подготовка папки...' }),
+  openMeetingDocumentsFolder: id => request(`/api/meetings/${id}/documents/folder/open`, { method: 'POST', body: '{}', loadingText: 'Открытие папки...' }),
 
   getMunicipalRegistry: ({ search = '' } = {}) => request(`/api/municipal-registry${search ? `?search=${encodeURIComponent(search)}` : ''}`),
   createMunicipalRegistry: data => request('/api/municipal-registry', { method: 'POST', body: JSON.stringify(data) }),
@@ -334,7 +350,7 @@ export const dbApi = {
   restoreEmergencyFundArchive: archiveId => request(`/api/emergency-fund/archive/${archiveId}/restore`, { method: 'POST' }),
   deleteEmergencyFundArchive: archiveId => request(`/api/emergency-fund/archive/${archiveId}`, { method: 'DELETE' }),
 
-  getCourtSchedule: () => request('/api/court-schedule'),
+  getCourtSchedule: (options = {}) => request('/api/court-schedule', options),
   createCourtScheduleDate: data => request('/api/court-schedule/date', { method: 'POST', body: JSON.stringify(data) }),
   createCourtScheduleCase: async data => {
     return request('/api/court-schedule/case', { method: 'POST', body: JSON.stringify(data) });
@@ -344,7 +360,7 @@ export const dbApi = {
   },
   deleteCourtSchedule: id => request(`/api/court-schedule/${id}`, { method: 'DELETE' }),
 
-  getCalendarTasks: ({ date = '', start = '', end = '', user = '', scope = '', generalCaseId = '' } = {}) => {
+  getCalendarTasks: ({ date = '', start = '', end = '', user = '', scope = '', generalCaseId = '', loading, loadingText } = {}) => {
     const params = new URLSearchParams();
     if (date) params.set('date', date);
     if (start) params.set('start', start);
@@ -353,7 +369,7 @@ export const dbApi = {
     if (scope) params.set('scope', scope);
     if (generalCaseId) params.set('general_case_id', generalCaseId);
     const query = params.toString();
-    return request(`/api/calendar-tasks${query ? `?${query}` : ''}`);
+    return request(`/api/calendar-tasks${query ? `?${query}` : ''}`, { loading, loadingText });
   },
   createCalendarTask: data => request('/api/calendar-tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateCalendarTask: (id, data) => request(`/api/calendar-tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -69,8 +69,8 @@ async function loadKanbanWidget() {
 
   try {
     const [rangeRows, todayRows] = await Promise.all([
-      dbApi.getCalendarTasks({ start, end, user }),
-      dbApi.getCalendarTasks({ date: today, user })
+      dbApi.getCalendarTasks({ start, end, user, loading: false }),
+      dbApi.getCalendarTasks({ date: today, user, loading: false })
     ]);
 
     state.tasks = mergeTasks(rangeRows, todayRows);

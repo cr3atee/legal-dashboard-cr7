@@ -47,7 +47,7 @@ async function loadTodayWidget() {
   const today = toIsoDate(new Date());
 
   try {
-    state.tasks = await dbApi.getCalendarTasks({ date: today, user: getCurrentUserName() });
+    state.tasks = await dbApi.getCalendarTasks({ date: today, user: getCurrentUserName(), loading: false });
     renderTodayTasks();
   } catch {
     const list = document.querySelector('[data-calendar-today-only-list]');

@@ -31,6 +31,8 @@ export function initMeetingsWorkflowUi() {
 
   document.addEventListener('click', handleClick, true);
   document.addEventListener('dblclick', handleDoubleClick, true);
+  document.addEventListener('input', handleInput, true);
+  document.addEventListener('change', handleInput, true);
   document.addEventListener('keydown', handleKeydown);
 
   window.addEventListener('meetings:open-meeting', () => {
@@ -41,7 +43,10 @@ export function initMeetingsWorkflowUi() {
     if (event.detail?.viewId !== 'meetings') return;
     closeSectionMenu();
     currentSection = 'parameters';
+    syncSectionPickerAvailability();
   });
+
+  syncSectionPickerAvailability();
 }
 
 function handleClick(event) {
@@ -57,12 +62,21 @@ function handleClick(event) {
   if (pickerTrigger) {
     event.preventDefault();
     event.stopPropagation();
+    syncSectionPickerAvailability();
+    if (pickerTrigger.disabled) return;
     toggleSectionMenu();
     return;
   }
 
   const sectionButton = event.target.closest('[data-meetings-section-menu] [data-meetings-doc-type]');
   if (sectionButton) {
+    if (!isMeetingParametersComplete()) {
+      event.preventDefault();
+      event.stopPropagation();
+      showParameters();
+      closeSectionMenu();
+      return;
+    }
     showSection(sectionButton.dataset.meetingsDocType);
     closeSectionMenu();
     return;
@@ -92,6 +106,11 @@ function handleClick(event) {
 function handleDoubleClick(event) {
   if (!event.target.closest('[data-meetings-row]')) return;
   window.setTimeout(syncOpenedMeetingSection, 620);
+}
+
+function handleInput(event) {
+  if (!event.target.closest('[data-meetings-parameters]')) return;
+  syncSectionPickerAvailability();
 }
 
 function handleKeydown(event) {
@@ -145,12 +164,18 @@ function showParameters() {
   }
 
   updateBreadcrumb();
+  syncSectionPickerAvailability();
   closeSectionMenu();
   scrollEditorIntoView();
 }
 
 function showSection(section) {
   if (!SECTION_META[section]) return;
+  syncSectionPickerAvailability();
+  if (!isMeetingParametersComplete()) {
+    showParameters();
+    return;
+  }
 
   const parameters = document.querySelector('[data-meetings-parameters]');
   const content = document.querySelector('[data-meetings-section-content]');
@@ -177,6 +202,28 @@ function syncOpenedMeetingSection() {
 
   const section = form.elements.attachment_type?.value || 'documents';
   showSection(SECTION_META[section] ? section : 'documents');
+}
+
+function getMeetingParameterFields() {
+  const form = document.querySelector('[data-meetings-form]');
+  if (!form) return [];
+  return ['title', 'date_val', 'time_val', 'cabinet_number']
+    .map(name => form.elements[name])
+    .filter(Boolean);
+}
+
+function isMeetingParametersComplete() {
+  return getMeetingParameterFields().every(field => String(field.value || '').trim());
+}
+
+function syncSectionPickerAvailability() {
+  const complete = isMeetingParametersComplete();
+  const trigger = document.querySelector('[data-meetings-section-picker-trigger]');
+  if (!trigger) return;
+  trigger.disabled = !complete;
+  trigger.setAttribute('aria-disabled', complete ? 'false' : 'true');
+  trigger.title = complete ? 'Выбрать раздел совещания' : 'Заполните параметры совещания';
+  if (!complete) closeSectionMenu();
 }
 
 function updateBreadcrumb(section = currentSection) {

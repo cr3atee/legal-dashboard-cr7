@@ -85,7 +85,7 @@ async function ensureCasesData() {
 
   if (loadPromise) return loadPromise;
 
-  loadPromise = dbApi.getGeneralCases()
+  loadPromise = dbApi.getGeneralCases({ loading: false })
     .then(rows => {
       setCasesRows(rows);
       return cachedRows;

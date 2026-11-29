@@ -422,7 +422,7 @@
         }));
       }
 
-      const date = row.judicial_act_date_first || row.registration_date || row.updated_at || row.created_at || '';
+      const date = row.judicial_act_date_first || row.updated_at || row.created_at || '';
       return [{
         number: 1,
         instance: 'Первая инстанция',
@@ -442,7 +442,6 @@
 
     function renderCase(row) {
       const generatedAt = formatDateTime();
-      const executor = text(row.executor, '—');
       document.title = `Карточка дела ${row.case_no || row.court_no || row.id || ''}`.trim();
 
       const addressLine = text(row.claim_address, '');
@@ -450,7 +449,7 @@
       app.innerHTML = `
         <section class="paper">
           <h2 class="document-title">КАРТОЧКА ДЕЛА</h2>
-          <div class="generated-line">Сформировано: ${escapeHtml(generatedAt)} | Исполнитель: ${value(executor)}</div>
+          <div class="generated-line">Сформировано: ${escapeHtml(generatedAt)}</div>
           <div class="top-rule"></div>
 
           <div class="case-numbers">
@@ -462,10 +461,7 @@
             <h3 class="section-title">ОСНОВНЫЕ СВЕДЕНИЯ</h3>
             <div class="details-grid">
               ${detail('Суд', row.court)}
-              ${detail('Судья', row.judge)}
-              ${detail('Исполнитель', row.executor, true)}
               ${detail('Категория', row.category, true)}
-              ${detail('Дата регистрации', row.registration_date)}
               ${statusDetail(row)}
               ${detail('Предмет спора', row.claim_subject, true)}
               ${addressLine ? detail('Адрес', row.claim_address, true) : ''}
@@ -493,7 +489,6 @@
 
           <div class="footer-meta">
             <div>Дата формирования: ${escapeHtml(generatedAt)}</div>
-            <div>Пользователь: ${value(executor)}</div>
           </div>
         </section>
       `;

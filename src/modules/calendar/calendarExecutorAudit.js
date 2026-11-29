@@ -131,7 +131,7 @@ function trackCalendarChanges(tasks = []) {
 
 async function loadUsers() {
   try {
-    const payload = await dbApi.getUsers();
+    const payload = await dbApi.getUsers({ loading: false });
     users = (Array.isArray(payload) ? payload : payload?.users || payload?.items || [])
       .map(user => ({
         name: String(user.full_name || user.name || user.login || '').trim(),

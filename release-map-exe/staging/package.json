@@ -1,0 +1,39 @@
+{
+  "name": "legal-dashboard-map-standalone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone map application for Legal Dashboard",
+  "main": "main.cjs",
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "proxy-agent": "^6.5.0"
+  },
+  "build": {
+    "appId": "ru.legal.dashboard.map",
+    "productName": "Legal Dashboard Map",
+    "electronVersion": "42.3.0",
+    "directories": {
+      "output": "../portable"
+    },
+    "files": [
+      "main.cjs",
+      "dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Legal Dashboard Map.${ext}"
+    },
+    "portable": {
+      "artifactName": "Legal Dashboard Map.exe"
+    }
+  }
+}

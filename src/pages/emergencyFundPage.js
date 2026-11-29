@@ -79,7 +79,7 @@ export function renderEmergencyFundPage() {
               <p data-emergency-current-id>Заполните поля и нажмите «Сохранить»</p>
             </div>
             <div class="emergency-head-actions">
-              <button class="btn small primary editor-toggle" data-emergency-open type="button" title="Показать/скрыть карточку">＋</button>
+              <button class="btn small primary editor-toggle emergency-editor-toggle" data-emergency-open type="button" title="Показать карточку" aria-label="Показать карточку" aria-expanded="false"><span class="emergency-toggle-glyph" aria-hidden="true"></span></button>
             </div>
           </div>
 
@@ -92,7 +92,14 @@ export function renderEmergencyFundPage() {
             <div class="emergency-editor-actions emergency-editor-actions-top">
               <div class="emergency-left-actions">
                 <button class="btn" data-emergency-archive type="button" hidden>📦 Добавить в архив</button>
-                <button class="btn danger" data-emergency-delete type="button" hidden>🗑️ Удалить</button>
+                <button class="btn danger emergency-delete-icon" data-emergency-delete type="button" title="Удалить запись" aria-label="Удалить запись" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18" />
+                    <path d="M8 6V4h8v2" />
+                    <path d="M19 6l-1 14H6L5 6" />
+                    <path d="M10 11v5M14 11v5" />
+                  </svg>
+                </button>
               </div>
               <div class="case-dialog-buttons">
                 <label class="review-ready-check">
@@ -123,6 +130,7 @@ export function renderEmergencyFundPage() {
                     <label><span>Прокурор</span><input name="prosecutor" list="emergencyProsecutorList" autocomplete="off"></label>
                     <label><span>Адрес ЖП</span><textarea name="address" rows="2"></textarea></label>
                     <label><span>Район</span><input name="district" list="emergencyDistrictList" autocomplete="off"></label>
+                    <label><span>Исполнитель</span><input name="executors" list="emergencyExecutorsList" autocomplete="off"></label>
                   </div>
                 </section>
 
@@ -181,6 +189,7 @@ export function renderEmergencyFundPage() {
             <datalist id="emergencyRequirementsList"></datalist>
             <datalist id="emergencyProsecutorList"></datalist>
             <datalist id="emergencyDistrictList"></datalist>
+            <datalist id="emergencyExecutorsList"></datalist>
 
           </form>
         </article>

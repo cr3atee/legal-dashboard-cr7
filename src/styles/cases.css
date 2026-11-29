@@ -4460,6 +4460,103 @@ body.general-case-dialog-open {
   }
 }
 
+/* General cases: make all flag markers use the same compact pill language. */
+.general-case-card-modern .case-badge.emergency,
+.general-case-card-modern .case-badge.registry {
+  min-height: 28px !important;
+  padding: 0 12px !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+}
+
+.case-form-flags-inline {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+.case-form-flags-inline .check-row {
+  position: relative;
+  min-width: 0 !important;
+  width: auto !important;
+  min-height: 34px !important;
+  padding: 0 16px !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: #f1f5f9 !important;
+  color: #64748b !important;
+  box-shadow: none !important;
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+}
+
+.case-form-flags-inline .check-row input[type="checkbox"] {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 1px !important;
+  min-height: 1px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.case-form-flags-inline .check-row input[type="checkbox"]::after {
+  content: none !important;
+}
+
+.case-form-flags-inline .check-row:has(input[name="attendance_flag"]:checked) {
+  background: #ffe8ec !important;
+  color: #da3d69 !important;
+}
+
+.case-form-flags-inline .check-row:has(input[name="control_flag"]:checked) {
+  background: #f1e8ff !important;
+  color: #8b5cf6 !important;
+}
+
+.case-form-flags-inline .check-row:has(input[name="review_show_flag"]:checked) {
+  background: color-mix(in srgb, var(--general-review-color, #0284c7) 14%, white) !important;
+  color: var(--general-review-color, #0284c7) !important;
+}
+
+.case-form-flags-inline .check-row:has(input[name="emergency_fund_flag"]:checked) {
+  background: color-mix(in srgb, var(--general-emergency-color, #f97316) 14%, white) !important;
+  color: var(--general-emergency-color, #f97316) !important;
+}
+
+.case-form-flags-inline .check-row:has(input[name="registry_flag"]:checked) {
+  background: color-mix(in srgb, var(--general-registry-color, #14b8a6) 16%, white) !important;
+  color: var(--general-registry-color, #14b8a6) !important;
+}
+
+.case-form-flags-inline .check-row:focus-within {
+  outline: 3px solid rgba(31, 94, 255, .18) !important;
+  outline-offset: 2px !important;
+}
+
+@supports not (background: color-mix(in srgb, red 10%, white)) {
+  .case-form-flags-inline .check-row:has(input[name="review_show_flag"]:checked) {
+    background: #e0f2fe !important;
+  }
+
+  .case-form-flags-inline .check-row:has(input[name="emergency_fund_flag"]:checked) {
+    background: #fff7ed !important;
+  }
+
+  .case-form-flags-inline .check-row:has(input[name="registry_flag"]:checked) {
+    background: #e1f7f4 !important;
+  }
+}
+
 /* Documents preview and case plan */
 .general-document-meta-row{display:grid;grid-template-columns:minmax(180px,.45fr) minmax(260px,1fr);gap:12px;align-items:start;margin:14px 0}
 .general-document-meta-row label{display:grid;gap:6px;min-width:0}.general-document-meta-row label>span{color:#64748b;font-size:12px;font-weight:900}

@@ -1,7 +1,9 @@
 import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const REGISTRY_VIEW_KEY = 'legal-dashboard-municipal-registry-view-v1';
+const REGISTRY_VIEW_SECTION = 'municipal-registry';
 
 let state = {
   initialized: false,
@@ -9,13 +11,14 @@ let state = {
   filteredRows: [],
   selectedId: null,
   search: '',
-  viewMode: localStorage.getItem(REGISTRY_VIEW_KEY) || 'cards',
+  viewMode: loadRegistryViewMode(),
   activeSection: 'object'
 };
 
 export function initMunicipalRegistryPage() {
   if (state.initialized) return;
   state.initialized = true;
+  state.viewMode = loadRegistryViewMode();
 
   document.addEventListener('click', event => {
     if (event.target.closest('[data-registry-refresh]')) loadRegistry();
@@ -84,6 +87,8 @@ export function initMunicipalRegistryPage() {
 
   window.addEventListener('app:view-changed', event => {
     if (event.detail?.viewId === 'municipalRegistry') {
+      state.viewMode = loadRegistryViewMode();
+      setViewMode(state.viewMode, false);
       loadRegistry();
     }
   });
@@ -132,9 +137,13 @@ function setActiveSection(section = 'object') {
   document.querySelectorAll('[data-registry-panel]').forEach(panel => panel.classList.toggle('is-active', panel.dataset.registryPanel === section));
 }
 
+function loadRegistryViewMode() {
+  return loadUserViewModePreference(REGISTRY_VIEW_SECTION, 'cards', REGISTRY_VIEW_KEY);
+}
+
 function setViewMode(mode = 'cards', persist = true) {
   state.viewMode = mode === 'table' ? 'table' : 'cards';
-  if (persist) localStorage.setItem(REGISTRY_VIEW_KEY, state.viewMode);
+  if (persist) state.viewMode = saveUserViewModePreference(REGISTRY_VIEW_SECTION, state.viewMode, 'cards');
   document.querySelectorAll('[data-registry-view]').forEach(btn => btn.classList.toggle('is-active', btn.dataset.registryView === state.viewMode));
   const table = document.querySelector('[data-registry-table-view]');
   const cards = document.querySelector('[data-registry-cards-list]');
@@ -228,7 +237,7 @@ function renderCards() {
         ${Number(row.review_ready || 0) === 1 ? '<span class="registry-review-badge">Отзыв готов</span>' : ''}
       </div>
       <div class="registry-object-card-fields">
-        <div><span>№ дела в суде</span><b>${formatText(row.court_act_number || '—')}</b></div>
+        <div><span>№ дела в суде</span><b>${formatText(row.court_case_number || row.court_act_number || '—')}</b></div>
         <div><span>Адрес</span><b>${formatText(row.address || 'Адрес не указан')}</b></div>
         <div><span>Собственник</span><b>${formatText(row.fio || 'Собственник не указан')}</b></div>
       </div>
@@ -258,7 +267,9 @@ function fillForm(row = {}) {
     if (element.type === 'checkbox') {
       element.checked = Number(row[element.name] || 0) === 1;
     } else {
-      element.value = row[element.name] ?? '';
+      element.value = element.name === 'court_act_number'
+        ? (row.court_act_number || row.court_case_number || '')
+        : (row[element.name] ?? '');
     }
   }
   renderRegistryDocuments();
@@ -296,6 +307,7 @@ async function saveRegistry(form) {
       state.selectedId = created.id;
       showNotification('Запись реестра добавлена');
     }
+    notifyGeneralCasesChanged();
     await loadRegistry();
     clearForm(false);
     closeEditor();
@@ -308,20 +320,21 @@ function formToData(form) {
     if (element.type === 'checkbox') data[element.name] = element.checked ? 1 : 0;
     else data[element.name] = String(element.value || '').trim();
   }
+  data.court_case_number = data.court_case_number || data.court_act_number || '';
   return data;
 }
 async function deleteSelected() {
   const row = getSelectedRow();
   if (!row) { alert('Выберите запись для удаления.'); return; }
   if (!confirm('Удалить выбранную запись?')) return;
-  try { await dbApi.deleteMunicipalRegistry(row.id); showNotification('Запись удалена'); clearForm(false); await loadRegistry(); }
+  try { await dbApi.deleteMunicipalRegistry(row.id); notifyGeneralCasesChanged(); showNotification('Запись удалена'); clearForm(false); await loadRegistry(); }
   catch (error) { alert('Не удалось удалить запись:\n' + error.message); }
 }
 async function archiveSelected() {
   const row = getSelectedRow();
   if (!row) { alert('Выберите запись для переноса в архив.'); return; }
   if (!confirm('Перенести выбранную запись в архив?')) return;
-  try { await dbApi.archiveMunicipalRegistry(row.id); showNotification('Запись перенесена в архив'); clearForm(false); await loadRegistry(); }
+  try { await dbApi.archiveMunicipalRegistry(row.id); notifyGeneralCasesChanged(); showNotification('Запись перенесена в архив'); clearForm(false); await loadRegistry(); }
   catch (error) { alert('Не удалось перенести в архив:\n' + error.message); }
 }
 async function openArchive() {
@@ -341,12 +354,12 @@ function renderArchive(rows = []) {
   body.innerHTML = rows.map(row => `
     <tr>
       <td class="strong">${formatText(row.pk_number)}</td><td>${formatText(row.address)}</td><td>${formatText(row.fio || row.requirements)}</td>
-      <td>${formatText(row.court)}</td><td>${formatText(row.court_act_date)}</td><td>${formatText(row.court_act_number)}</td><td>${formatText(row.collected)}</td>
+      <td>${formatText(row.court)}</td><td>${formatText(row.court_act_date)}</td><td>${formatText(row.court_case_number || row.court_act_number)}</td><td>${formatText(row.collected)}</td>
       <td class="archive-actions-cell"><button class="btn small restore" data-registry-archive-restore="${row.archive_id}" type="button">Восстановить</button><button class="btn small danger" data-registry-archive-delete="${row.archive_id}" type="button">Удалить</button></td>
     </tr>`).join('');
 }
 async function restoreArchive(archiveId) {
-  try { await dbApi.restoreMunicipalRegistryArchive(archiveId); showNotification('Запись восстановлена'); await loadRegistry(); await openArchive(); }
+  try { await dbApi.restoreMunicipalRegistryArchive(archiveId); notifyGeneralCasesChanged(); showNotification('Запись восстановлена'); await loadRegistry(); await openArchive(); }
   catch (error) { alert('Не удалось восстановить запись:\n' + error.message); }
 }
 async function deleteArchive(archiveId) {
@@ -390,6 +403,10 @@ function readFileAsDataUrl(file) {
     reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать документ'));
     reader.readAsDataURL(file);
   });
+}
+
+function notifyGeneralCasesChanged() {
+  window.dispatchEvent(new CustomEvent('general-cases:reload'));
 }
 
 function renderRegistryDocuments() {

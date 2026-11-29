@@ -155,6 +155,19 @@ export function renderReportsPage() {
           </div>
         </article>
 
+        <article class="panel reports-card reports-dispute-result-card">
+          <div class="reports-card-head">
+            <div>
+              <h3>Отчёт по результату спора</h3>
+              <p class="muted">Статистика дел общего перечня по результату спора за выбранный квартал.</p>
+            </div>
+            <div class="reports-copy-actions">
+              <button class="btn tiny" type="button" data-reports-copy="dispute-result">Копировать диаграмму</button>
+            </div>
+          </div>
+          <div class="reports-dispute-result-chart" data-reports-dispute-result-chart></div>
+        </article>
+
         <article class="panel reports-card reports-structure-card">
           <div class="reports-card-head">
             <div>

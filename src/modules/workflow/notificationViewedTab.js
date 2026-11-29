@@ -46,7 +46,7 @@ function ensureViewedTab() {
 async function refreshViewedCount() {
   ensureViewedTab();
   try {
-    const response = await dbApi.getNotifications();
+    const response = await dbApi.getNotifications({ loading: false });
     const items = Array.isArray(response?.items) ? response.items : [];
     const count = items.filter(item => Number(item.unread) === 0).length;
     const node = document.querySelector('[data-notification-viewed-count]');
@@ -68,7 +68,7 @@ async function renderViewedNotifications() {
   if (status) status.textContent = 'Загрузка просмотренных уведомлений...';
 
   try {
-    const response = await dbApi.getNotifications();
+    const response = await dbApi.getNotifications({ loading: false });
     const items = (Array.isArray(response?.items) ? response.items : [])
       .filter(item => Number(item.unread) === 0)
       .sort((a, b) => new Date(b.due_at || 0).getTime() - new Date(a.due_at || 0).getTime());

@@ -47,6 +47,7 @@ function scheduleEnhance() {
 
 function enhanceHistoryUi() {
   const header = document.querySelector('.controlled-history-header');
+  if (header) header.classList.add('has-history-type');
   if (header && !header.querySelector('[data-history-type-header]')) {
     const label = document.createElement('span');
     label.dataset.historyTypeHeader = '1';
@@ -89,6 +90,7 @@ function enhanceHistoryUi() {
     }
 
     select.value = row.dataset.historySyncType;
+    row.classList.add('has-history-type');
     row.classList.toggle('is-synced-history', select.value !== 'result');
   });
 }
@@ -139,7 +141,7 @@ async function saveControlledWithHistory(id, data, save) {
 
   let previousEntries = [];
   if (id) {
-    const currentRows = await dbApi.getControlledCases().catch(() => []);
+    const currentRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
     const current = currentRows.find(row => Number(row.id) === Number(id));
     previousEntries = parseResultEntries(current?.result || '');
   }
@@ -334,7 +336,7 @@ async function removeCalendar(entry, context) {
 }
 
 async function findScheduleId(key, context) {
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   const row = rows.find(item => {
     if (Number(item.is_date_row || 0) === 1) return false;
     const decoded = extractMeta(item.result || '');
@@ -348,7 +350,8 @@ async function findScheduleId(key, context) {
 async function findCalendarId(key, context) {
   const rows = await dbApi.getCalendarTasks({
     user: context.userName,
-    generalCaseId: context.generalCaseId || ''
+    generalCaseId: context.generalCaseId || '',
+    loading: false
   }).catch(() => []);
   const row = rows.find(item => {
     const metadata = parseJson(item.metadata_json || item.metadata || '{}');

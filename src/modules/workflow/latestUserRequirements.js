@@ -93,7 +93,7 @@ async function ensureCalendarExecutor() {
   const select = label.querySelector('[data-calendar-user]');
   if (!select || select.dataset.loaded === '1') return;
   try {
-    const users = await dbApi.getCalendarUsers();
+    const users = await dbApi.getCalendarUsers({ loading: false });
     const current = select.value || '0';
     select.innerHTML = '<option value="0">Только мой календарь</option>' + (Array.isArray(users) ? users : [])
       .filter(user => Number(user.role_level || 1) === 1)
@@ -113,7 +113,7 @@ async function fixDashboardTodayColumn() {
   let tasks = state.dashboardTasks;
   if (!tasks.length) {
     try {
-      tasks = await dbApi.getCalendarTasks({ start: today, end: today, user: getCurrentUserName() });
+      tasks = await dbApi.getCalendarTasks({ start: today, end: today, user: getCurrentUserName(), loading: false });
     } catch { return; }
   }
   const todayTasks = tasks.filter(task => normalizeDate(task.date || task.date_str || task.start_date) === today && !isDone(task));
@@ -139,14 +139,14 @@ async function fixDailyReports() {
   if (!cards.length) return;
 
   let scheduleRows = [];
-  try { scheduleRows = await dbApi.getCourtSchedule(); } catch {}
+  try { scheduleRows = await dbApi.getCourtSchedule({ loading: false }); } catch {}
 
   for (const card of cards) {
     const employee = String(card.querySelector('h4')?.textContent || '').trim();
     if (!employee) continue;
     let allTasks = [];
     try {
-      allTasks = await dbApi.getCalendarTasks({ start: '2000-01-01', end: date, user: employee });
+      allTasks = await dbApi.getCalendarTasks({ start: '2000-01-01', end: date, user: employee, loading: false });
     } catch {}
     const todayTasks = allTasks.filter(task => normalizeDate(task.date || task.date_str || task.start_date || task.deadline) === date);
     const planTasks = todayTasks.filter(task => !isHearingTask(task) && !isPersonal(task));
@@ -282,7 +282,7 @@ async function injectAssignmentNotifications() {
   const list = document.querySelector('[data-notifications-list]');
   if (!list) return;
   let cases = [];
-  try { cases = await dbApi.getGeneralCases(); } catch { return; }
+  try { cases = await dbApi.getGeneralCases({ loading: false }); } catch { return; }
   const user = normalize(getCurrentUserName());
   const assigned = (Array.isArray(cases) ? cases : []).filter(row => normalize(row.executor || row.representative || row.employee) === user && (Number(row.attendance_flag || 0) === 1 || Number(row.control_flag || 0) === 1 || Number(row.review_show_flag || 0) === 1 || Number(row.emergency_fund_flag || 0) === 1));
   list.querySelectorAll('[data-assignment-notification]').forEach(node => node.remove());

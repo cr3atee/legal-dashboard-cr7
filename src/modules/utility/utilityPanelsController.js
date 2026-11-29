@@ -270,7 +270,7 @@ async function refreshNotifications({ silent = false } = {}) {
   if (!silent && statusNode) statusNode.textContent = 'Обновление...';
 
   try {
-    const response = await dbApi.getNotifications();
+    const response = await dbApi.getNotifications({ loading: !silent });
     notificationItems = Array.isArray(response?.items) ? response.items : [];
     renderNotificationsPanel();
     renderCriticalAlertsWidget();

@@ -40,7 +40,7 @@ async function syncLinkedCaseFromCalendar({ data = {}, existing = {}, saved = {}
   let controlledCaseId = Number(metadata.controlled_case_id || metadata.controlledCaseId || 0) || 0;
   const historyKey = metadata.history_key || metadata.key || '';
 
-  const controlledRows = await dbApi.getControlledCases().catch(() => []);
+  const controlledRows = await dbApi.getControlledCases({ loading: false }).catch(() => []);
   if (controlledCaseId && !generalCaseId) {
     const controlled = controlledRows.find(row => Number(row.id || 0) === controlledCaseId);
     generalCaseId = Number(controlled?.general_case_id || 0) || 0;
@@ -105,7 +105,7 @@ function getCalendarPatch(task = {}) {
 }
 
 async function syncScheduleFromCalendar({ generalCaseId = 0, controlledCaseId = 0, historyKey = '', patch = {} } = {}) {
-  const rows = await dbApi.getCourtSchedule().catch(() => []);
+  const rows = await dbApi.getCourtSchedule({ loading: false }).catch(() => []);
   const activeRows = rows.filter(row => Number(row.is_date_row || 0) !== 1);
 
   let targets = [];
@@ -146,14 +146,14 @@ async function syncScheduleFromCalendar({ generalCaseId = 0, controlledCaseId = 
 async function getCalendarTask(id) {
   const taskId = Number(id || 0);
   if (!taskId) return null;
-  const rows = await dbApi.getCalendarTasks().catch(() => []);
+  const rows = await dbApi.getCalendarTasks({ loading: false }).catch(() => []);
   return (Array.isArray(rows) ? rows : []).find(row => Number(row.id || 0) === taskId) || null;
 }
 
 async function getGeneralCase(id) {
   const generalCaseId = Number(id || 0);
   if (!generalCaseId) return null;
-  const rows = await dbApi.getGeneralCases().catch(() => []);
+  const rows = await dbApi.getGeneralCases({ loading: false }).catch(() => []);
   return (Array.isArray(rows) ? rows : []).find(row => Number(row.id || 0) === generalCaseId) || null;
 }
 

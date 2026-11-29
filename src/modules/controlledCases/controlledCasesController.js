@@ -1,8 +1,12 @@
 import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
+import { BARNAUL_ADDRESS_SUGGESTIONS } from '../../data/barnaulAddressSuggestions.js';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const PENDING_CONTROLLED_CASE_KEY = 'legal-dashboard-open-controlled-case-id';
 const PENDING_CONTROLLED_RETURN_VIEW_KEY = 'legal-dashboard-open-controlled-case-return-view';
+const CONTROLLED_CASES_VIEW_KEY = 'controlledCasesViewMode';
+const CONTROLLED_CASES_VIEW_SECTION = 'controlled-cases';
 
 const COURT_FALLBACK_VALUES = [
   'Железнодорожный районный суд г.Барнаула',
@@ -10,6 +14,12 @@ const COURT_FALLBACK_VALUES = [
   'Индустриальный районный суд г.Барнаула',
   'Арбитражный суд Алтайского края',
   'Центральный районный суд г.Барнаула'
+];
+
+const DISPUTE_CATEGORY_OPTIONS = [
+  'Жилищные споры',
+  'Благоустройство',
+  'Дороги'
 ];
 
 let state = {
@@ -20,18 +30,24 @@ let state = {
   currentId: null,
   search: '',
   historyRows: [],
-  viewMode: localStorage.getItem('controlledCasesViewMode') || 'cards',
+  viewMode: loadControlledCasesViewMode(),
   calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   calendarFocusDate: null,
   calendarFocusIds: [],
-  returnView: ''
+  returnView: '',
+  saving: false,
+  disputeCategories: DISPUTE_CATEGORY_OPTIONS.slice(),
+  disputeCategoriesLoaded: false,
+  claimSubjectOptionsByCategory: new Map()
 };
 
 const fields = [
   'case_number',
   'plaintiff',
   'defendant',
+  'category',
   'subject',
+  'subject_address',
   'representative',
   'court_case_number',
   'court'
@@ -40,8 +56,20 @@ const fields = [
 export function initControlledCasesPage() {
   if (state.initialized) return;
   state.initialized = true;
+  state.viewMode = loadControlledCasesViewMode();
 
   document.addEventListener('click', event => {
+    const addressSuggestion = event.target.closest('[data-controlled-address-suggestion]');
+    if (addressSuggestion) {
+      const input = document.querySelector('[data-controlled-subject]');
+      if (input) applySubjectAddressSuggestion(input, addressSuggestion.dataset.controlledAddressSuggestion || '');
+      return;
+    }
+
+    if (!event.target.closest('[data-controlled-subject], [data-controlled-address-suggestions]')) {
+      hideSubjectAddressSuggestions();
+    }
+
     if (event.target.closest('[data-controlled-refresh]')) loadControlledCases();
 
     if (event.target.closest('[data-controlled-new]')) {
@@ -79,6 +107,13 @@ export function initControlledCasesPage() {
       loadControlledCases();
     }
 
+
+    const historyDateButton = event.target.closest('[data-history-pick-date]');
+    if (historyDateButton) {
+      event.preventDefault();
+      openHistoryDatePicker(historyDateButton.closest('[data-history-id]'), historyDateButton);
+      return;
+    }
 
     const rowButton = event.target.closest('[data-controlled-row]');
     if (rowButton) {
@@ -178,12 +213,44 @@ export function initControlledCasesPage() {
       formatControlPkInput(event.target);
     }
 
+    if (
+      event.target.matches('[data-controlled-subject]') &&
+      String(event.target.tagName || '').toUpperCase() !== 'SELECT'
+    ) {
+      syncSubjectAddressField(event.target);
+      renderSubjectAddressSuggestions(event.target);
+    }
+
+    if (event.target.matches('[data-controlled-form] [name="category"]')) {
+      refreshControlledClaimSubjectOptions(event.target.form, { clearInvalid: true, force: true });
+    }
+
     if (event.target.matches('[data-history-time]')) {
       formatHistoryTime(event.target);
+      syncHistoryFromDom();
     }
 
     if (event.target.matches('[data-history-date]')) {
       formatHistoryDate(event.target);
+      syncNativeHistoryDate(event.target.closest('[data-history-id]'));
+      syncHistoryFromDom();
+    }
+  });
+
+  document.addEventListener('change', event => {
+    if (event.target.matches('[data-history-native-date]')) {
+      applyNativeHistoryDate(event.target);
+      return;
+    }
+
+    if (event.target.matches('[data-controlled-form] [name="category"]')) {
+      refreshControlledClaimSubjectOptions(event.target.form, { clearInvalid: true, force: true });
+    }
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && event.target.matches?.('[data-controlled-subject]')) {
+      hideSubjectAddressSuggestions();
     }
   });
 
@@ -203,8 +270,25 @@ export function initControlledCasesPage() {
       openControlledCaseById(id);
     }
   });
+  window.addEventListener('controlled:open-general-case', event => {
+    const generalCaseId = Number(event.detail?.generalCaseId || 0);
+    if (!generalCaseId) return;
+    state.returnView = 'cases';
+    syncControlledBackButton();
+    if (document.body.dataset.currentView !== 'controlledCases') {
+      window.openView?.('controlledCases');
+      window.setTimeout(() => { void openControlledCaseByGeneralId(generalCaseId); }, 220);
+      return;
+    }
+    void openControlledCaseByGeneralId(generalCaseId);
+  });
   window.addEventListener('app:view-changed', event => {
-    if (event.detail?.viewId === 'controlledCases') openPendingControlledCase();
+    if (event.detail?.viewId === 'controlledCases') {
+      state.viewMode = loadControlledCasesViewMode();
+      syncViewMode();
+      renderCards();
+      openPendingControlledCase();
+    }
   });
 
   fillDatalists();
@@ -288,6 +372,8 @@ async function fillDatalists() {
   const courtsNode = document.querySelector('#controlledCourtsList');
   const representativesNode = document.querySelector('#controlledRepresentativesList');
 
+  await loadControlledDisputeCategoryOptions();
+
   if (courtsNode) {
     try {
       const courts = await dbApi.getOptions('court');
@@ -306,23 +392,298 @@ async function fillDatalists() {
       representativesNode.innerHTML = '';
     }
   }
+
+  syncControlledSubjectAddressDatalist();
+}
+
+async function loadControlledDisputeCategoryOptions() {
+  try {
+    const values = await dbApi.getOptions('case_category');
+    state.disputeCategories = uniqueOptionValues(values.length ? values : DISPUTE_CATEGORY_OPTIONS);
+    state.disputeCategoriesLoaded = true;
+  } catch {
+    state.disputeCategories = DISPUTE_CATEGORY_OPTIONS.slice();
+    state.disputeCategoriesLoaded = false;
+  }
+  state.claimSubjectOptionsByCategory = new Map();
+  populateControlledDisputeCategorySelect();
+  await refreshControlledClaimSubjectOptions(document.querySelector('[data-controlled-form]'), { clearInvalid: false });
+}
+
+function populateControlledDisputeCategorySelect() {
+  const form = document.querySelector('[data-controlled-form]');
+  const select = form?.elements?.category;
+  if (!select) return;
+  const current = String(select.value || '').trim();
+  const values = uniqueOptionValues([current, ...state.disputeCategories]);
+  select.innerHTML = ['<option value="">Не выбрано</option>']
+    .concat(values.map(value => `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`))
+    .join('');
+  select.value = values.includes(current) ? current : '';
+}
+
+function ensureControlledClaimSubjectsDatalist(form = document.querySelector('[data-controlled-form]')) {
+  const input = form?.elements?.subject;
+  if (!input) return null;
+  if (String(input.tagName || '').toUpperCase() === 'SELECT') return input;
+  let list = document.getElementById('controlledClaimSubjectsList');
+  if (!list) {
+    list = document.createElement('datalist');
+    list.id = 'controlledClaimSubjectsList';
+    form.append(list);
+  }
+  input.setAttribute('list', 'controlledClaimSubjectsList');
+  return list;
+}
+
+async function refreshControlledClaimSubjectOptions(form = document.querySelector('[data-controlled-form]'), { clearInvalid = false, force = false } = {}) {
+  const control = ensureControlledClaimSubjectsDatalist(form);
+  const input = form?.elements?.subject;
+  const category = String(form?.elements?.category?.value || '').trim();
+  if (!control || !input) return [];
+  const currentSubject = splitSubjectAndAddress(input.value).subject;
+  if (!category) {
+    setControlledClaimSubjectOptions(control, [], currentSubject);
+    return [];
+  }
+  const key = normalizeOptionKey(category);
+  let values = force ? null : state.claimSubjectOptionsByCategory.get(key);
+  if (!values) {
+    values = uniqueOptionValues(await dbApi.getOptions('claim_subject', { parent_category: category, loading: false }).catch(() => []));
+    state.claimSubjectOptionsByCategory.set(key, values);
+  }
+  setControlledClaimSubjectOptions(control, values, currentSubject);
+  if (clearInvalid) clearInvalidControlledSubject(form, values);
+  return values;
+}
+
+function setControlledClaimSubjectOptions(control, values = [], currentValue = '') {
+  const current = String(currentValue || '').trim();
+  if (String(control?.tagName || '').toUpperCase() === 'SELECT') {
+    const optionValues = uniqueOptionValues([current, ...values]);
+    control.innerHTML = ['<option value="">Не выбрано</option>']
+      .concat(optionValues.map(value => `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`))
+      .join('');
+    control.value = optionValues.some(value => value === current) ? current : '';
+    return;
+  }
+
+  control.innerHTML = values.map(value => `<option value="${escapeHtml(value)}"></option>`).join('');
+}
+
+function clearInvalidControlledSubject(form, values) {
+  const input = form?.elements?.subject;
+  if (!input) return;
+  const split = splitSubjectAndAddress(input.value);
+  if (!split.subject) return;
+  if (values.some(value => normalizeOptionKey(value) === normalizeOptionKey(split.subject))) return;
+  if (String(input.tagName || '').toUpperCase() === 'SELECT') {
+    input.value = '';
+    return;
+  }
+  input.value = split.address ? `, ${split.address}` : '';
+  syncSubjectAddressField(input);
+}
+
+function validateControlledSubjectChoice(category, subject) {
+  const cleanCategory = String(category || '').trim();
+  const cleanSubject = String(subject || '').trim();
+  if (!cleanCategory || !cleanSubject) return '';
+  const values = state.claimSubjectOptionsByCategory.get(normalizeOptionKey(cleanCategory));
+  if (!values) return '';
+  if (!values.length) return 'Для выбранной категории спора сначала создайте предмет спора в справочнике.';
+  return values.some(value => normalizeOptionKey(value) === normalizeOptionKey(cleanSubject))
+    ? ''
+    : 'Выберите предмет спора из справочника выбранной категории.';
+}
+
+function isKnownDisputeCategory(value) {
+  const text = String(value || '').trim();
+  if (!text) return false;
+  if (!state.disputeCategoriesLoaded) return true;
+  return state.disputeCategories.some(item => normalizeOptionKey(item) === normalizeOptionKey(text));
+}
+
+function ensureControlledDisputeCategoryValue(select, value) {
+  const text = String(value || '').trim();
+  if (!select || !text) return;
+  if (![...select.options].some(option => option.value === text)) {
+    select.add(new Option(text, text));
+  }
+  select.value = text;
+}
+
+function uniqueOptionValues(values = []) {
+  const map = new Map();
+  values.forEach(raw => {
+    const value = String(raw || '').trim();
+    const key = normalizeOptionKey(value);
+    if (value && !map.has(key)) map.set(key, value);
+  });
+  return [...map.values()].sort((a, b) => a.localeCompare(b, 'ru'));
+}
+
+function normalizeOptionKey(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').replace(/ё/g, 'е').toLocaleLowerCase('ru-RU');
+}
+
+function splitSubjectAndAddress(value) {
+  const text = String(value || '').trim();
+  const commaIndex = text.indexOf(',');
+  if (commaIndex < 0) return { subject: text, address: '' };
+
+  return {
+    subject: text.slice(0, commaIndex).trim(),
+    address: text.slice(commaIndex + 1).split(',').map(part => part.trim()).filter(Boolean).join(', ')
+  };
+}
+
+function syncControlledSubjectAddressDatalist() {
+  const node = document.getElementById('controlledSubjectAddressList');
+  if (!node) return;
+
+  const savedAddresses = (state.rows || [])
+    .map(row => normalizeArchiveRow(row).subject_address)
+    .map(value => String(value || '').trim())
+    .filter(Boolean);
+
+  const values = Array.from(new Set([...BARNAUL_ADDRESS_SUGGESTIONS, ...savedAddresses]));
+
+  node.innerHTML = values.map(value => `<option value="${escapeHtml(value)}"></option>`).join('');
+}
+
+function getSubjectAddressQuery(value) {
+  const text = String(value || '');
+  const commaIndex = text.indexOf(',');
+  if (commaIndex < 0) return null;
+  const prefix = text.slice(0, commaIndex).trim();
+  const rest = text.slice(commaIndex + 1);
+  const parts = rest.split(',').map(part => part.trim());
+  const query = parts.pop() || '';
+  return {
+    prefix,
+    completedAddressParts: parts.filter(Boolean),
+    query: query.trim(),
+    stage: query.trim() ? 'search' : 'empty'
+  };
+}
+
+function isAddressLocalitySuggestion(value) {
+  return /^г\.\s*барнаул$/i.test(String(value || '').trim());
+}
+
+function isBarnaulLocality(value) {
+  return normalizeAddressSuggestionSearch(value) === 'барнаул';
+}
+
+function syncSubjectAddressField(input) {
+  if (String(input?.tagName || '').toUpperCase() === 'SELECT') return;
+  const form = input?.closest?.('form');
+  const addressInput = form?.elements?.subject_address;
+  if (addressInput) addressInput.value = splitSubjectAndAddress(input.value).address;
+}
+
+function renderSubjectAddressSuggestions(input) {
+  const box = document.querySelector('[data-controlled-address-suggestions]');
+  const parsed = getSubjectAddressQuery(input?.value);
+  if (!box || !parsed || !parsed.query) {
+    hideSubjectAddressSuggestions();
+    return;
+  }
+
+  let candidates;
+  if (!parsed.completedAddressParts.length) {
+    candidates = BARNAUL_ADDRESS_SUGGESTIONS.filter(isAddressLocalitySuggestion);
+  } else {
+    const locality = parsed.completedAddressParts[0] || '';
+    if (!isBarnaulLocality(locality)) {
+      hideSubjectAddressSuggestions();
+      return;
+    }
+    candidates = BARNAUL_ADDRESS_SUGGESTIONS.filter(item => !isAddressLocalitySuggestion(item));
+  }
+
+  const normalizedQuery = normalizeText(parsed.query);
+  const matches = candidates
+    .filter(item => {
+      const normalized = normalizeText(item);
+      const plain = normalizeAddressSuggestionSearch(item);
+      return normalized.startsWith(normalizedQuery) || plain.startsWith(normalizedQuery);
+    })
+    .sort((a, b) => getAddressSuggestionScore(a, normalizedQuery) - getAddressSuggestionScore(b, normalizedQuery) || a.localeCompare(b, 'ru'))
+    .slice(0, 12);
+
+  if (!matches.length) {
+    hideSubjectAddressSuggestions();
+    return;
+  }
+
+  box.hidden = false;
+  box.innerHTML = matches.map(item => `
+    <button type="button" data-controlled-address-suggestion="${escapeAttr(item)}">
+      ${escapeHtml(item)}
+    </button>
+  `).join('');
+}
+
+function hideSubjectAddressSuggestions() {
+  const box = document.querySelector('[data-controlled-address-suggestions]');
+  if (!box) return;
+  box.hidden = true;
+  box.innerHTML = '';
+}
+
+function applySubjectAddressSuggestion(input, suggestion) {
+  if (!input || !suggestion) return;
+  const parsed = getSubjectAddressQuery(input.value);
+  if (!parsed) return;
+  input.value = [parsed.prefix, ...parsed.completedAddressParts, suggestion]
+    .map(part => String(part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  syncSubjectAddressField(input);
+  hideSubjectAddressSuggestions();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function normalizeText(value = '') {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9\s.-]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeAddressSuggestionSearch(value) {
+  return normalizeText(value).replace(/^(ул\.|пр-т|пер\.|пл\.|б-р|г\.|с\.|п\.|р\.\s*п\.|мкр\.|ст\.)\s*/, '');
+}
+
+function getAddressSuggestionScore(value, query) {
+  const normalized = normalizeText(value);
+  const plain = normalizeAddressSuggestionSearch(value);
+  if (plain.startsWith(query)) return 0;
+  if (normalized.startsWith(query)) return 1;
+  return 2;
 }
 
 async function loadControlledCases() {
   const body = document.querySelector('[data-controlled-table-body]');
   if (!body) return;
 
-  body.innerHTML = '<tr><td colspan="5" class="empty-cell">Загрузка...</td></tr>';
+  body.innerHTML = '<tr><td colspan="6" class="empty-cell">Загрузка...</td></tr>';
 
   try {
     state.rows = state.archived
       ? await dbApi.getArchivedControlledCases()
       : await dbApi.getControlledCases();
 
+    syncControlledSubjectAddressDatalist();
     applySearchAndRender();
     openPendingControlledCase();
   } catch (error) {
-    body.innerHTML = `<tr><td colspan="5" class="empty-cell error">Не удалось загрузить данные: ${escapeHtml(error.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="empty-cell error">Не удалось загрузить данные: ${escapeHtml(error.message)}</td></tr>`;
     state.filteredRows = [];
     updateCount();
   }
@@ -379,6 +740,38 @@ function openControlledCaseById(id) {
   return true;
 }
 
+async function openControlledCaseByGeneralId(generalCaseId) {
+  const targetId = Number(generalCaseId || 0);
+  if (state.archived) {
+    state.archived = false;
+    const toggleArchive = document.querySelector('[data-controlled-archive-toggle]');
+    if (toggleArchive) {
+      toggleArchive.classList.remove('primary');
+      toggleArchive.textContent = 'Архив';
+    }
+    await loadControlledCases();
+  }
+
+  let row = state.rows.find(item => Number(normalizeArchiveRow(item).general_case_id) === targetId);
+  if (!row) {
+    try {
+      const rows = await dbApi.getControlledCases({ loading: false });
+      state.rows = Array.isArray(rows) ? rows : [];
+      state.filteredRows = filterRows(state.rows, state.search);
+      row = state.rows.find(item => Number(normalizeArchiveRow(item).general_case_id) === targetId);
+    } catch {}
+  }
+
+  if (!row) {
+    showNotification('Связанное контрольное дело не найдено.', 'error');
+    return false;
+  }
+  fillForm(row);
+  openControlledEditor();
+  scrollOpenedEditorIntoView();
+  return true;
+}
+
 function filterRows(rows, rawSearch) {
   const parts = String(rawSearch || '')
     .split(',')
@@ -393,7 +786,9 @@ function filterRows(rows, rawSearch) {
       data.case_number,
       data.plaintiff,
       data.defendant,
+      data.category,
       data.subject,
+      data.subject_address,
       data.representative,
       data.result,
       data.court_case_number,
@@ -427,10 +822,10 @@ function renderTable() {
   const title = document.querySelector('[data-controlled-table-title]');
   if (!body) return;
 
-  if (title) title.textContent = state.archived ? 'Архив контрольных дел' : 'Общий перечень дел';
+  if (title) title.textContent = state.archived ? 'Архив контрольных дел' : 'Перечень контрольных дел';
 
   if (!state.filteredRows.length) {
-    body.innerHTML = `<tr><td colspan="5" class="empty-cell">${state.archived ? 'В архиве записей нет' : 'Контрольные дела не найдены'}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="empty-cell">${state.archived ? 'В архиве записей нет' : 'Контрольные дела не найдены'}</td></tr>`;
     return;
   }
 
@@ -442,6 +837,7 @@ function renderTable() {
         <td class="center strong">${formatText(data.case_number)}</td>
         <td>${formatText(data.plaintiff)}</td>
         <td>${formatText(data.defendant)}</td>
+        <td>${formatText(data.category)}</td>
         <td>${formatText(data.subject)}</td>
         <td>${formatText(getLastTwoResultLinesForTable(data.result))}</td>
       </tr>
@@ -454,7 +850,7 @@ function renderFullTable() {
   const title = document.querySelector('[data-controlled-full-title]');
   if (!body) return;
 
-  if (title) title.textContent = state.archived ? 'Архив контрольных дел' : 'Общий перечень дел';
+  if (title) title.textContent = state.archived ? 'Архив контрольных дел' : 'Перечень контрольных дел';
 
   body.innerHTML = state.filteredRows.map(row => {
     const data = normalizeArchiveRow(row);
@@ -464,21 +860,26 @@ function renderFullTable() {
         <td class="center strong">${formatText(data.case_number)}</td>
         <td>${formatText(data.plaintiff)}</td>
         <td>${formatText(data.defendant)}</td>
+        <td>${formatText(data.category)}</td>
         <td>${formatText(data.subject)}</td>
         <td>${formatText(getLastTwoResultLinesForTable(data.result))}</td>
       </tr>
     `;
-  }).join('') || `<tr><td colspan="5" class="empty-cell">${state.archived ? 'В архиве записей нет' : 'Контрольные дела не найдены'}</td></tr>`;
+  }).join('') || `<tr><td colspan="6" class="empty-cell">${state.archived ? 'В архиве записей нет' : 'Контрольные дела не найдены'}</td></tr>`;
 }
 
 
-function setViewMode(mode) {
+function loadControlledCasesViewMode() {
+  return loadUserViewModePreference(CONTROLLED_CASES_VIEW_SECTION, 'cards', CONTROLLED_CASES_VIEW_KEY);
+}
+
+function setViewMode(mode, persist = true) {
   state.viewMode = mode === 'cards' ? 'cards' : 'table';
   if (state.viewMode !== 'cards') {
     state.calendarFocusDate = null;
     state.calendarFocusIds = [];
   }
-  localStorage.setItem('controlledCasesViewMode', state.viewMode);
+  if (persist) state.viewMode = saveUserViewModePreference(CONTROLLED_CASES_VIEW_SECTION, state.viewMode, 'cards');
   syncViewMode();
   renderCards();
 }
@@ -552,7 +953,9 @@ function renderCards() {
           ${renderCardField('Представитель', data.representative)}
           ${renderCardField('Истец', data.plaintiff)}
           ${renderCardField('Ответчик', data.defendant)}
+          ${renderCardField('Категория спора', data.category, true)}
           ${renderCardField('Предмет спора', data.subject, true)}
+          ${renderCardField('Адрес / уточнение предмета', data.subject_address, true)}
           ${renderCardField('История результатов', getLastTwoResultLinesForTable(data.result), true)}
         </div>
 
@@ -665,7 +1068,7 @@ function openCasesByDate(dateKey, anchor) {
 
   state.calendarFocusDate = dateKey;
   state.calendarFocusIds = items.map(item => Number(item.id)).filter(Boolean);
-  setViewMode('cards');
+  setViewMode('cards', false);
   renderCards();
   document.querySelector('[data-controlled-calendar-popover]')?.setAttribute('hidden', '');
 
@@ -741,6 +1144,8 @@ function resetForm() {
   form.elements.id.value = '';
   form.elements.case_number.value = '№';
   form.elements.case_number.focus?.();
+  hideSubjectAddressSuggestions();
+  refreshControlledClaimSubjectOptions(form, { clearInvalid: false });
 
   addHistoryRow();
   syncFormMode();
@@ -760,6 +1165,15 @@ function fillForm(rawRow) {
       form.elements[field].value = row[field] || '';
     }
   });
+  const subjectAndAddress = splitSubjectAndAddress(row.subject);
+  if (form.elements.subject) {
+    form.elements.subject.value = subjectAndAddress.subject;
+  }
+  if (form.elements.subject_address) {
+    form.elements.subject_address.value = row.subject_address || subjectAndAddress.address;
+  }
+  ensureControlledDisputeCategoryValue(form.elements.category, row.category || '');
+  refreshControlledClaimSubjectOptions(form, { clearInvalid: false });
 
   if (!form.elements.case_number.value) {
     form.elements.case_number.value = '№';
@@ -813,6 +1227,7 @@ function syncFormMode() {
   if (restoreButton) restoreButton.hidden = !state.archived || !state.currentId;
   if (deleteArchiveButton) deleteArchiveButton.hidden = !state.archived || !state.currentId;
   if (saveButton) saveButton.hidden = state.archived;
+  if (saveButton) saveButton.disabled = state.saving;
 
   Array.from(form.elements).forEach(element => {
     if (!element.name) return;
@@ -820,7 +1235,7 @@ function syncFormMode() {
     element.disabled = state.archived;
   });
 
-  document.querySelectorAll('[data-history-add], [data-history-remove]').forEach(button => {
+  document.querySelectorAll('[data-history-add], [data-history-remove], [data-history-pick-date], [data-history-native-date]').forEach(button => {
     button.disabled = state.archived;
   });
 }
@@ -856,28 +1271,18 @@ function renderHistoryRows() {
   if (!list) return;
 
   list.innerHTML = state.historyRows.map(row => `
-    <div class="controlled-history-row" data-history-id="${row.id}">
+    <div class="controlled-history-row controlled-history-row-compact" data-history-id="${row.id}">
       <span class="history-number">${row.number}.</span>
       <input data-history-note value="${escapeAttr(row.note)}" placeholder="Примечание">
       <input data-history-time value="${escapeAttr(row.time)}" placeholder="ЧЧ:ММ" maxlength="5">
-      <input data-history-date value="${escapeAttr(row.date)}" placeholder="ДД.ММ.ГГГГ" maxlength="10">
-      <button class="btn small" data-history-pick-today="${row.id}" type="button">сегодня</button>
+      <input data-history-date type="hidden" value="${escapeAttr(row.date)}">
+      <button class="btn small controlled-history-calendar-button" data-history-pick-date="${row.id}" type="button" title="Выбрать дату" aria-label="Выбрать дату">📅</button>
+      <input class="controlled-history-native-date" data-history-native-date type="date" value="${escapeAttr(ruHistoryDateToIso(row.date))}" tabindex="-1" aria-hidden="true">
     </div>
   `).join('');
 
   list.querySelectorAll('[data-history-note], [data-history-time], [data-history-date]').forEach(input => {
     input.addEventListener('input', syncHistoryFromDom);
-  });
-
-  list.querySelectorAll('[data-history-pick-today]').forEach(button => {
-    button.addEventListener('click', () => {
-      const row = button.closest('[data-history-id]');
-      const input = row?.querySelector('[data-history-date]');
-      if (input) {
-        input.value = formatToday();
-        syncHistoryFromDom();
-      }
-    });
   });
 
   syncFormMode();
@@ -901,7 +1306,14 @@ function getFormData(form) {
   syncHistoryFromDom();
 
   const data = Object.fromEntries(new FormData(form).entries());
+  const subjectAndAddress = splitSubjectAndAddress(data.subject);
   data.case_number = normalizeControlPkValue(data.case_number || '№', true);
+  if (!isKnownDisputeCategory(data.category)) data.category = '';
+  const subjectError = validateControlledSubjectChoice(data.category, subjectAndAddress.subject);
+  if (subjectError) throw new Error(subjectError);
+  data.category = String(data.category || '').trim();
+  data.subject = subjectAndAddress.subject;
+  data.subject_address = String(data.subject_address || '').trim() || subjectAndAddress.address;
   data.result = buildHistoryText();
   return data;
 }
@@ -922,22 +1334,25 @@ function buildHistoryText() {
 }
 
 async function saveControlledCase(form) {
-  const data = getFormData(form);
-  const required = [
-    ['case_number', '№ ПК'],
-    ['plaintiff', 'Истец'],
-    ['defendant', 'Ответчик'],
-    ['subject', 'Предмет спора']
-  ];
-
-  const empty = required.filter(([key]) => !String(data[key] || '').trim() || data[key] === '№').map(([, label]) => label);
-
-  if (empty.length) {
-    alert(`Заполните обязательные поля:\n${empty.join(', ')}`);
-    return;
-  }
-
+  if (state.saving) return;
+  state.saving = true;
+  syncFormMode();
   try {
+    await refreshControlledClaimSubjectOptions(form, { clearInvalid: false, force: true });
+    const data = getFormData(form);
+    const required = [
+      ['plaintiff', 'Истец'],
+      ['defendant', 'Ответчик'],
+      ['subject', 'Предмет спора']
+    ];
+
+    const empty = required.filter(([key]) => !String(data[key] || '').trim()).map(([, label]) => label);
+
+    if (empty.length) {
+      alert(`Заполните обязательные поля:\n${empty.join(', ')}`);
+      return;
+    }
+
     if (data.id) {
       await dbApi.updateControlledCase(data.id, data);
       showNotification('Контрольное дело обновлено');
@@ -953,6 +1368,9 @@ async function saveControlledCase(form) {
     setControlledEditorOpen(false);
   } catch (error) {
     alert('Не удалось сохранить:\n' + error.message);
+  } finally {
+    state.saving = false;
+    syncFormMode();
   }
 }
 
@@ -1083,7 +1501,9 @@ function renderControlledReadonlyCard(data = {}) {
         ${renderReadonlyField('Истец', data.plaintiff)}
         ${renderReadonlyField('Ответчик', data.defendant)}
         ${renderReadonlyField('Последняя дата контроля', [latest.time, latest.date].filter(Boolean).join(' ') || latest.note, true)}
+        ${renderReadonlyField('Категория спора', data.category, true)}
         ${renderReadonlyField('Предмет спора', data.subject, true)}
+        ${renderReadonlyField('Адрес / уточнение предмета', data.subject_address, true)}
       </div>
 
       <section class="controlled-readonly-history">
@@ -1188,10 +1608,11 @@ function exportFullTableToR7() {
     mso-table-layout-alt: fixed;
   }
 
-  col.col-num { width: 3.0cm; }
-  col.col-party { width: 5.0cm; }
-  col.col-party2 { width: 5.0cm; }
-  col.col-subject { width: 9.2cm; }
+  col.col-num { width: 2.6cm; }
+  col.col-party { width: 4.4cm; }
+  col.col-party2 { width: 4.4cm; }
+  col.col-category { width: 3.5cm; }
+  col.col-subject { width: 7.3cm; }
   col.col-history { width: 5.5cm; }
 
   th, td {
@@ -1211,11 +1632,11 @@ function exportFullTableToR7() {
     font-weight: bold;
   }
 
-  td:nth-child(1), td:nth-child(5) {
+  td:nth-child(1), td:nth-child(6) {
     text-align: center;
   }
 
-  td:nth-child(4) {
+  td:nth-child(5) {
     text-align: justify;
   }
 
@@ -1244,6 +1665,7 @@ function exportFullTableToR7() {
       <col class="col-num">
       <col class="col-party">
       <col class="col-party2">
+      <col class="col-category">
       <col class="col-subject">
       <col class="col-history">
     </colgroup>
@@ -1252,6 +1674,7 @@ function exportFullTableToR7() {
         <th>№ ПК</th>
         <th>Истец</th>
         <th>Ответчик</th>
+        <th>Категория спора</th>
         <th>Предмет спора</th>
         <th>История результатов</th>
       </tr>
@@ -1262,6 +1685,7 @@ function exportFullTableToR7() {
           <td class="break-anywhere">${formatExportCell(row.case_number)}</td>
           <td class="break-anywhere">${formatExportCell(row.plaintiff)}</td>
           <td class="break-anywhere">${formatExportCell(row.defendant)}</td>
+          <td class="break-anywhere">${formatExportCell(row.category)}</td>
           <td class="break-anywhere">${formatExportCell(row.subject)}</td>
           <td class="break-anywhere">${formatExportCell(getLastTwoResultLinesForTable(row.result))}</td>
         </tr>
@@ -1328,6 +1752,83 @@ function formatHistoryDate(input) {
   if (digits.length > 4) input.value = `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4)}`;
   else if (digits.length > 2) input.value = `${digits.slice(0, 2)}.${digits.slice(2)}`;
   else input.value = digits;
+}
+
+function openHistoryDatePicker(row, trigger = null) {
+  if (!row || state.archived) return;
+  const dateInput = row.querySelector('[data-history-date]');
+  const nativeInput = row.querySelector('[data-history-native-date]');
+  if (!(dateInput instanceof HTMLInputElement) || !(nativeInput instanceof HTMLInputElement)) return;
+
+  positionHistoryNativeDateInput(row, nativeInput, trigger);
+  nativeInput.value = ruHistoryDateToIso(dateInput.value) || normalizeDateKey(formatToday());
+  try {
+    if (typeof nativeInput.showPicker === 'function') nativeInput.showPicker();
+    else nativeInput.click();
+  } catch {
+    nativeInput.focus();
+    nativeInput.click();
+  }
+}
+
+function positionHistoryNativeDateInput(row, nativeInput, trigger = null) {
+  if (!(row instanceof HTMLElement) || !(nativeInput instanceof HTMLInputElement)) return;
+  const button = trigger instanceof HTMLElement
+    ? trigger
+    : row.querySelector('[data-history-pick-date]');
+  if (!(button instanceof HTMLElement)) return;
+
+  const rowRect = row.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  if (!buttonRect.width || !buttonRect.height) return;
+
+  nativeInput.style.left = `${Math.max(0, buttonRect.left - rowRect.left - row.clientLeft)}px`;
+  nativeInput.style.top = `${Math.max(0, buttonRect.top - rowRect.top - row.clientTop)}px`;
+  nativeInput.style.right = 'auto';
+  nativeInput.style.bottom = 'auto';
+  nativeInput.style.width = `${buttonRect.width}px`;
+  nativeInput.style.height = `${buttonRect.height}px`;
+}
+
+function applyNativeHistoryDate(nativeInput) {
+  const row = nativeInput.closest('[data-history-id]');
+  const dateInput = row?.querySelector('[data-history-date]');
+  const ruDate = isoHistoryDateToRu(nativeInput.value);
+  if (!(dateInput instanceof HTMLInputElement) || !ruDate) return;
+
+  dateInput.value = ruDate;
+  dateInput.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function syncNativeHistoryDate(row) {
+  if (!row) return;
+  const dateInput = row.querySelector('[data-history-date]');
+  const nativeInput = row.querySelector('[data-history-native-date]');
+  if (!(dateInput instanceof HTMLInputElement) || !(nativeInput instanceof HTMLInputElement)) return;
+
+  nativeInput.value = ruHistoryDateToIso(dateInput.value);
+}
+
+function ruHistoryDateToIso(value) {
+  const match = String(value || '').trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (!match) return '';
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function isoHistoryDateToRu(value) {
+  const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+  return `${match[3]}.${match[2]}.${match[1]}`;
 }
 
 function parseResultLine(line) {

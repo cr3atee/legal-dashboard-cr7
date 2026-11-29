@@ -1,6 +1,8 @@
 import { dbApi } from '../../api/dbApi.js';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const VIEW_PREF_KEY = 'legal-dashboard-cases-default-view-v1';
+const CASES_VIEW_SECTION = 'general-cases';
 const reportCache = {
   hearings: new Map(),
   tasks: new Map(),
@@ -163,9 +165,9 @@ async function enrichDailyReports() {
   reportCache.loading = true;
   try {
     const [scheduleRows, controlledRows, taskResults] = await Promise.all([
-      dbApi.getCourtSchedule().catch(() => []),
-      dbApi.getControlledCases().catch(() => []),
-      Promise.all(names.map(name => dbApi.getCalendarTasks({ date, user: name }).catch(() => []))),
+      dbApi.getCourtSchedule({ loading: false }).catch(() => []),
+      dbApi.getControlledCases({ loading: false }).catch(() => []),
+      Promise.all(names.map(name => dbApi.getCalendarTasks({ date, user: name, loading: false }).catch(() => []))),
     ]);
 
     reportCache.hearings = new Map();
@@ -285,7 +287,7 @@ function handleClick(event) {
   const viewChoice = event.target.closest('[data-cases-view-choice]');
   if (viewChoice) {
     const value = viewChoice.dataset.casesViewChoice === 'cards' ? 'cards' : 'table';
-    localStorage.setItem(VIEW_PREF_KEY, value);
+    saveUserViewModePreference(CASES_VIEW_SECTION, value, 'cards');
     document.querySelector('[data-cases-view-dialog]')?.close();
     const root = document.querySelector('#cases');
     const target = [...(root?.querySelectorAll('button') || [])].find(button => normalize(button.textContent) === (value === 'cards' ? 'карточки' : 'таблица'));
@@ -435,8 +437,7 @@ function isTaskDone(task) {
 }
 
 function readViewPreference() {
-  const value = localStorage.getItem(VIEW_PREF_KEY);
-  return value === 'cards' ? 'cards' : 'table';
+  return loadUserViewModePreference(CASES_VIEW_SECTION, 'table', VIEW_PREF_KEY);
 }
 
 function stableHue(value) {

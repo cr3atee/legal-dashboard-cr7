@@ -22,7 +22,7 @@ window.addEventListener('schedule:updated', event => renderScheduleRows(filterTo
 async function loadScheduleWidget() {
   if (!document.querySelector('[data-schedule-widget-list]')) return;
   try {
-    const rows = (await dbApi.getCourtSchedule()).filter(row => Number(row.is_date_row) !== 1);
+    const rows = (await dbApi.getCourtSchedule({ loading: false })).filter(row => Number(row.is_date_row) !== 1);
     renderScheduleRows(filterToday(rows));
   } catch {
     const list = document.querySelector('[data-schedule-widget-list]');

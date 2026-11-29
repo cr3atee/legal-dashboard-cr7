@@ -1,21 +1,25 @@
-START HERE
+LEGAL DASHBOARD 1.1.0
 
-1. Delete your old folder:
-   C:\Users\user\Downloads\1\1\legal-dashboard
+Keep your existing project folder and database. Extract a downloaded source
+archive into a separate folder. Runtime data is not included in Git.
 
-2. Extract this ZIP into:
-   C:\Users\user\Downloads\1\1\
+Install Node.js 22.12+ or 24 LTS, then open a terminal in the project folder:
 
-3. Open Command Prompt and run:
+   npm.cmd ci
+   npm.cmd --prefix external/your-map-source ci
+   npm.cmd run build:map
 
-   cd /d "C:\Users\user\Downloads\1\1\legal-dashboard"
-   dir /b fix*
-   fix-npm-audit.cmd
+Start the browser application:
 
-4. After that build EXE:
+   start-server-5174.cmd
 
-   build-exe.cmd
+Application URL: http://127.0.0.1:5174/
 
-5. Output EXE files will be in:
+Build the Windows installer and portable application:
 
-   C:\Users\user\Downloads\1\1\legal-dashboard\release\
+   npm.cmd run dist:win
+
+Output: release/Legal Dashboard-1.1.0-x64-Setup.exe
+        release/Legal Dashboard-1.1.0-x64-Portable.exe
+
+See README.md for standalone map EXE build instructions.

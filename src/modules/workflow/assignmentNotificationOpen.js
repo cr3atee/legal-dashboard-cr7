@@ -11,10 +11,10 @@ export function initAssignmentNotificationOpen() {
   const originalGetNotifications = dbApi.getNotifications.bind(dbApi);
   const originalMarkNotificationsRead = dbApi.markNotificationsRead.bind(dbApi);
 
-  dbApi.getNotifications = async () => {
+  dbApi.getNotifications = async (options = {}) => {
     const [response, cases] = await Promise.all([
-      originalGetNotifications(),
-      dbApi.getGeneralCases().catch(() => [])
+      originalGetNotifications(options),
+      dbApi.getGeneralCases({ loading: false }).catch(() => [])
     ]);
 
     const base = response && typeof response === 'object' ? response : { items: [] };

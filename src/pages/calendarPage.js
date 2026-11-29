@@ -58,6 +58,8 @@
                 <option value="судебное_заседание">Судебное заседание</option>
                 <option value="отзыв">Отзыв/жалоба</option>
                 <option value="поручение">Поручение</option>
+                <option value="поручение_с_совещания">Поручение с совещания</option>
+                <option value="совещание">Совещание</option>
                 <option value="иное">Иное</option>
               </select>
             </label>
@@ -177,6 +179,8 @@
                 <label><input type="radio" name="type" value="процессуальный_срок"><span>⏰ Процессуальный срок</span></label>
                 <label><input type="radio" name="type" value="отзыв"><span>✎ Подготовка отзыва/жалобы</span></label>
                 <label><input type="radio" name="type" value="поручение"><span>! Контрольное поручение</span></label>
+                <label><input type="radio" name="type" value="поручение_с_совещания"><span>↪ Поручение с совещания</span></label>
+                <label><input type="radio" name="type" value="совещание"><span>▣ Совещание</span></label>
                 <label><input type="radio" name="type" value="рабочая_заметка"><span>📝 Рабочая заметка</span></label>
                 <label><input type="radio" name="type" value="иное"><span>◆ Иное</span></label>
               </div>

@@ -1,16 +1,19 @@
 import { dbApi } from '../../api/dbApi.js';
 import { showNotification } from '../../layout/notifications.js';
 import * as XLSX from 'xlsx';
+import { loadUserViewModePreference, saveUserViewModePreference } from '../common/viewModePreference.js';
 
 const OPTION_MAP = {
   court: '#emergencyCourtList',
   stage: '#emergencyStageList',
   requirements: '#emergencyRequirementsList',
   prosecutor: '#emergencyProsecutorList',
-  district: '#emergencyDistrictList'
+  district: '#emergencyDistrictList',
+  representatives: '#emergencyExecutorsList'
 };
 
 const VIEW_MODE_KEY = 'legal-dashboard-emergency-view-mode-v1';
+const VIEW_MODE_SECTION = 'emergency-fund';
 
 let state = {
   initialized: false,
@@ -18,7 +21,7 @@ let state = {
   filteredRows: [],
   selectedId: null,
   search: '',
-  viewMode: localStorage.getItem(VIEW_MODE_KEY) || 'cards',
+  viewMode: loadEmergencyViewMode(),
   importMatches: [],
   activeFormSection: 'basic',
   expandedCardIds: new Set()
@@ -27,6 +30,7 @@ let state = {
 export function initEmergencyFundPage() {
   if (state.initialized) return;
   state.initialized = true;
+  state.viewMode = loadEmergencyViewMode();
 
   document.addEventListener('click', event => {
     if (event.target.closest('[data-emergency-refresh]')) { loadEmergencyFund(); return; }
@@ -122,6 +126,12 @@ export function initEmergencyFundPage() {
   });
 
   window.addEventListener('emergency:reload', loadEmergencyFund);
+  window.addEventListener('app:view-changed', event => {
+    if (event.detail?.viewId === 'emergencyFund') {
+      state.viewMode = loadEmergencyViewMode();
+      syncViewMode();
+    }
+  });
   window.addEventListener('emergency:open-general-case', event => {
     const generalCaseId = Number(event.detail?.generalCaseId || event.detail?.general_case_id || 0);
     if (!generalCaseId) return;
@@ -151,7 +161,13 @@ function setEditorOpen(open) {
   editor?.classList.toggle('is-open', open);
   document.body.classList.toggle('emergency-editor-modal-open', Boolean(open));
   const btn = document.querySelector('[data-emergency-open]');
-  if (btn) btn.textContent = open ? '−' : '＋';
+  if (btn) {
+    btn.classList.toggle('is-open', Boolean(open));
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.setAttribute('aria-label', open ? 'Скрыть карточку' : 'Показать карточку');
+    btn.setAttribute('title', open ? 'Скрыть карточку' : 'Показать карточку');
+    btn.innerHTML = '<span class="emergency-toggle-glyph" aria-hidden="true"></span>';
+  }
   syncFormMode();
 }
 
@@ -280,8 +296,11 @@ function renderCards() {
 
         ${renderEmergencyGeneralButton(row, 'card')}
 
-        <button class="emergency-card-toggle" data-emergency-card-toggle="${row.id}" type="button" aria-label="Открыть карточку редактирования">
-          <span aria-hidden="true">⌄</span>
+        <button class="emergency-card-toggle" data-emergency-card-toggle="${row.id}" type="button" title="Открыть карточку" aria-label="Открыть карточку редактирования">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
         </button>
       </article>
     `;
@@ -327,7 +346,7 @@ function openEmergencyByGeneralCaseId(generalCaseId) {
     showNotification('Связанная запись аварийного фонда не найдена');
     return;
   }
-  setViewMode('cards');
+  setViewMode('cards', false);
   selectRow(row.id);
   fillSelected();
   document.querySelector('[data-emergency-editor]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -346,9 +365,13 @@ function updateCount() {
   if (node) node.textContent = `${state.filteredRows.length} записей`;
 }
 
-function setViewMode(mode) {
+function loadEmergencyViewMode() {
+  return loadUserViewModePreference(VIEW_MODE_SECTION, 'cards', VIEW_MODE_KEY);
+}
+
+function setViewMode(mode, persist = true) {
   state.viewMode = mode === 'table' ? 'table' : 'cards';
-  localStorage.setItem(VIEW_MODE_KEY, state.viewMode);
+  if (persist) state.viewMode = saveUserViewModePreference(VIEW_MODE_SECTION, state.viewMode, 'cards');
   syncViewMode();
 }
 
@@ -400,6 +423,7 @@ function aliases(row, name) {
     general_case_id: row.general_case_id,
     pk_number: row.pk,
     case_num: row.case_number,
+    executors: row.executors || row.executor || row.representative,
     sum_claim: row.claim_amount,
     sum_property_claim: row.sum_property_claim,
     provided_area: row.area,

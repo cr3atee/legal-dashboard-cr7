@@ -21,7 +21,7 @@ window.addEventListener('controlled-cases:updated', event => renderControlledRow
 async function loadControlledWidget() {
   if (!document.querySelector('[data-controlled-widget-list]')) return;
   try {
-    renderControlledRows(await dbApi.getControlledCases());
+    renderControlledRows(await dbApi.getControlledCases({ loading: false }));
   } catch {
     const list = document.querySelector('[data-controlled-widget-list]');
     if (list) list.innerHTML = '<div class="muted">Данные загрузятся после открытия раздела.</div>';

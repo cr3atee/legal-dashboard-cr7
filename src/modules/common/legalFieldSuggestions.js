@@ -57,10 +57,10 @@ export function initLegalFieldSuggestions() {
 async function loadSuggestions(force = false) {
   if (state.loading && !force) return state.loading;
   state.loading = Promise.all([
-    dbApi.getOptions('claim_subject').catch(() => []),
-    dbApi.getOptions('case_party').catch(() => []),
-    dbApi.getGeneralCases().catch(() => []),
-    dbApi.getArchivedGeneralCases().catch(() => [])
+    dbApi.getOptions('claim_subject', { loading: false }).catch(() => []),
+    dbApi.getOptions('case_party', { loading: false }).catch(() => []),
+    dbApi.getGeneralCases({ loading: false }).catch(() => []),
+    dbApi.getArchivedGeneralCases({ loading: false }).catch(() => [])
   ]).then(([subjectOptions, partyOptions, active, archived]) => {
     const cases = [...array(active), ...array(archived)];
     state.subjects = unique([...array(subjectOptions), ...cases.map(row => row.claim_subject)]);
@@ -109,7 +109,7 @@ function updateSuggestions(target) {
     hide();
     return;
   }
-  const source = kind === 'party' ? state.parties : state.subjects;
+  const source = kind === 'party' ? state.parties : subjectSuggestionSource(target);
   const matches = source
     .map(value => ({ value, score: score(value, query) }))
     .filter(item => item.score < 9)
@@ -150,6 +150,18 @@ function fieldKind(input) {
   if (SUBJECT_NAMES.has(name) || label.includes('предмет спора')) return 'subject';
   if (PARTY_NAMES.has(name) || label.includes('истец') || label.includes('ответчик')) return 'party';
   return '';
+}
+
+function subjectSuggestionSource(input) {
+  const listId = input?.getAttribute?.('list') || '';
+  const list = listId ? input.ownerDocument?.getElementById(listId) : null;
+  if (list) {
+    const values = [...list.querySelectorAll('option')].map(option => option.value || option.textContent || '');
+    if (values.length || input.matches('[data-general-claim-subject], [data-controlled-subject]')) {
+      return unique(values);
+    }
+  }
+  return state.subjects;
 }
 
 function ensurePopup() {

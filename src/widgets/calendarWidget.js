@@ -58,7 +58,7 @@ async function loadCalendarWidget() {
   const end = toIsoDate(new Date(state.monthDate.getFullYear(), state.monthDate.getMonth() + 1, 0));
 
   try {
-    state.tasks = await dbApi.getCalendarTasks({ start, end, user: getCurrentUserName() });
+    state.tasks = await dbApi.getCalendarTasks({ start, end, user: getCurrentUserName(), loading: false });
     renderMiniCalendar();
   } catch {
     const grid = document.querySelector('[data-calendar-mini-grid]');

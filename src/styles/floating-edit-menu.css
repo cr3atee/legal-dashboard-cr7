@@ -29,6 +29,7 @@
   width: 54px;
   height: 54px;
   border: 0;
+  padding: 0;
   border-radius: 18px;
   display: grid;
   place-items: center;
@@ -37,6 +38,19 @@
   box-shadow: 0 18px 38px rgba(31,94,255,.34);
   font-size: 22px;
   font-weight: 950;
+  line-height: 1;
+}
+
+.floating-edit-btn svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  stroke: currentColor;
+  stroke-width: 2.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
 }
 
 .floating-edit-btn.main {
@@ -45,6 +59,11 @@
   border-radius: 22px;
   font-size: 26px;
   background: linear-gradient(135deg,#0f172a,var(--blue));
+}
+
+.floating-edit-btn.main svg {
+  width: 27px;
+  height: 27px;
 }
 
 body.dashboard-edit-mode .floating-edit-btn.main {
@@ -179,5 +198,6 @@ body:not([data-current-view="dashboard"]) .floating-edit-menu {
 .floating-edit-btn, .floating-edit-btn.main {
   width: 54px !important; height: 54px !important; min-width: 54px !important; min-height: 54px !important;
   max-width: 62px !important; max-height: 62px !important; flex: 0 0 auto !important; align-self: end !important;
+  display: grid !important; place-items: center !important; padding: 0 !important; line-height: 1 !important;
 }
 .floating-edit-btn.main { width: 62px !important; height: 62px !important; }
